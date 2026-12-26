@@ -21,7 +21,13 @@ from typing import Any
 
 import yaml
 
-from peopleos.benchmark.metrics import FAMILIES, family_metrics, modelled, projection, to_jsonable
+from peopleos.benchmark.metrics import (
+    FAMILIES,
+    family_metrics,
+    modelled_from_config,
+    projection,
+    to_jsonable,
+)
 from peopleos.kernel.clock import Clock, parse_duration
 from peopleos.kernel.db import DbContext
 from peopleos.kernel.identity.auth import load_principal, step_up
@@ -669,17 +675,7 @@ class Harness:
         return to_jsonable(results)
 
     def _modelled(self) -> dict[str, Any]:
-        from peopleos.kernel.models.config import load_models_config
-
-        cfg = load_models_config()
-        ref = (self.cfg.get("modelled") or {}).get("reference_model")
-        model = cfg.models.get(ref) if ref else None
-        if model is None:
-            return {"reference_model": ref, "note": "reference model not in config/models.yaml"}
-        price = model.price_usd_per_mtok
-        return modelled(
-            self.cfg, float(price.input), float(price.output), float(cfg.fx_inr_per_usd)
-        )
+        return modelled_from_config(self.cfg)
 
 
 def persist(k: Any, results: dict[str, Any], config: dict[str, Any]) -> Path:
@@ -713,7 +709,7 @@ def summary_lines(results: dict[str, Any]) -> list[str]:
     lines = [
         f"benchmark {results['tag']}  scripted={results['scripted']}  fault_rate={results['fault_rate']}  "
         f"profile={results['hardware_profile']}  faults injected: {results['faults_injected']}",
-        f"{'family':<11}{'runs':>6}{'done':>6}{'₹ median':>10}{'₹ mean':>9}{'₹ p95':>9}{'no back office':>16}{'no human':>10}{'escal.':>8}{'reserved':>10}{'calls':>7}",
+        f"{'family':<11}{'runs':>6}{'done':>6}{'INR median':>12}{'INR mean':>10}{'INR p95':>9}{'no back office':>16}{'no human':>10}{'escal.':>8}{'reserved':>10}{'calls':>7}",
     ]
     for fam, m in results["families"].items():
         if not m.get("runs"):
@@ -724,12 +720,12 @@ def summary_lines(results: dict[str, Any]) -> list[str]:
         e = m["escalation"]
         pct = lambda v: "   –" if v is None else f"{100 * v:5.1f}%"  # noqa: E731
         lines.append(
-            f"{fam:<11}{m['runs']:>6}{m['completed']:>6}{c['median']:>10.4f}{c['mean']:>9.4f}{c['p95']:>9.4f}"
+            f"{fam:<11}{m['runs']:>6}{m['completed']:>6}{c['median']:>12.4f}{c['mean']:>10.4f}{c['p95']:>9.4f}"
             f"{pct(a['no_back_office_touch']):>16}{pct(a['no_human_touch']):>10}{pct(e['rate']):>8}{pct(e['reserved_rate']):>10}{m['model_calls']:>7}"
         )
     p = results["projection"]
     lines.append(
-        f"monthly projection at {p['members']} members: ₹{p['total_measured_inr_per_month']:.2f} measured "
-        f"(₹{p['total_list_price_inr_per_month']:.2f} at list price), fixed ₹{sum(p['fixed_inr_per_month'].values()):.0f}"
+        f"monthly projection at {p['members']} members: INR {p['total_measured_inr_per_month']:.2f} measured "
+        f"(INR {p['total_list_price_inr_per_month']:.2f} at list price), fixed INR {sum(p['fixed_inr_per_month'].values()):.0f}"
     )
     return lines
