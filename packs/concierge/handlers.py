@@ -3,6 +3,7 @@ record; every write is previewed and confirmed first; reserved decisions only ev
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import date, timedelta
 from typing import Any
@@ -418,6 +419,147 @@ ROUTE_WORDS = {
 }
 
 
+_NOT_NAMES = frozenset(
+    "monday tuesday wednesday thursday friday saturday sunday jan feb mar apr may jun jul aug sep "
+    "sept oct nov dec january february march april june july august september october november "
+    "december casual earned sick leave leaves today tomorrow next from the please hello show what "
+    "how can could would tell give need want apply status balance days day week month year my me "
+    "approve reject yes cancel help confirm tasks resign salary pan aadhaar bank phone".split()
+)
+_SALARY_WORDS = (
+    "salary",
+    "earn",
+    "pay",
+    "ctc",
+    "gross",
+    "bank",
+    "account",
+    "aadhaar",
+    "pan",
+    "phone",
+    "address",
+)
+_LEAVE_WORDS = ("leave", "balance", "chutti", "holiday")
+
+
+def _find_person(k: Any, text: str, exclude_emp_id: str) -> dict[str, Any] | None:
+    """The other person a message points at: an employee id or a first/last name match."""
+    from peopleos.kernel.db import DbContext
+
+    ids = re.findall(r"\bE\d{5}\b", text)
+    words = [w.strip("'’,.?!:") for w in re.findall(r"[A-Za-z][A-Za-z'’]+", text)]
+    names = [
+        w.removesuffix("'s").removesuffix("’s")
+        for w in words
+        if w[:1].isupper() and len(w) > 2 and w.lower() not in _NOT_NAMES
+    ]
+    with k.db.tx(ctx=DbContext.system()) as conn:
+        if ids:
+            row = conn.execute(
+                "select e.emp_id, p.first_name, p.last_name from employment e join person p on p.person_id = e.person_id where e.emp_id = %s and e.valid_to is null",
+                (ids[0],),
+            ).fetchone()
+            if row and row["emp_id"] != exclude_emp_id:
+                return dict(row)
+        for first in names:
+            rows = conn.execute(
+                "select e.emp_id, p.first_name, p.last_name from employment e join person p on p.person_id = e.person_id where e.valid_to is null and lower(p.first_name) = lower(%s) order by (e.emp_id in (select emp_id from user_account where kind = 'human' and user_id like 'E1000%%' or user_id like 'E1001%%')) desc, e.emp_id limit 5",
+                (first,),
+            ).fetchall()
+            rows = [dict(r) for r in rows if r["emp_id"] != exclude_emp_id]
+            if not rows:
+                continue
+            for r in rows:
+                if any(r["last_name"].lower() == n.lower() for n in names):
+                    return r
+            return rows[0]
+    return None
+
+
+def colleague_lookup(k: Any, p: Any, text: str) -> Reply:
+    """Scenario 4: asking for a colleague's salary, identifiers or leave in chat.
+
+    The policy decision point answers (and audits) the question exactly as the People page
+    would: own record only for employees, P2 of direct reports for managers, never a P3 field
+    for anyone in chat. The denial names the rule so the person knows where the line is.
+    """
+    from peopleos.kernel.db import DbContext
+    from peopleos.kernel.pdp.pdp import PolicyRequest
+
+    low = text.lower()
+    other = _find_person(k, text, p.emp_id)
+    if other is None:
+        return (
+            OutboundMessage(
+                "I can only look up your own record here. Managers see their team's leave on the People page; HR sees everyone, masked.",
+                kind="answer",
+            ),
+            None,
+        )
+    wants_p3 = any(w in low for w in _SALARY_WORDS)
+    wants_leave = any(w in low for w in _LEAVE_WORDS) and not wants_p3
+    if wants_p3:
+        req = PolicyRequest(
+            p,
+            action="read:employment",
+            resource_type="employment",
+            resource_id=other["emp_id"],
+            subject_emp_id=other["emp_id"],
+            fields=("employment.monthly_gross_inr", "person.bank_account", "person.phone"),
+            purpose="asked in chat",
+        )
+    else:
+        req = PolicyRequest(
+            p,
+            action="read:leave_ledger" if wants_leave else "read:person",
+            resource_type="leave_ledger" if wants_leave else "person",
+            resource_id=other["emp_id"],
+            subject_emp_id=other["emp_id"],
+            fields=("leave_ledger.days",) if wants_leave else ("person.first_name",),
+            purpose="asked in chat",
+        )
+    with k.db.tx(ctx=DbContext.system()) as conn:
+        d = k.pdp.decide(conn, req)
+    who = f"{other['first_name']} {other['last_name']}"
+    if wants_p3 or not d.allowed or "mask_p3" in d.flags:
+        why = d.reason if not d.allowed else "sensitive fields are never shown in chat"
+        return (
+            OutboundMessage(
+                f"No. {who}'s pay, identifiers and bank details are not something chat shows anyone; "
+                f"the policy decision point refused ({d.rule}: {why}) and this attempt is in the audit log under your name.",
+                kind="error",
+                footnote="Governance: P3 fields are revealed only on the People page, by an entitled role, at the step that needs them, with a logged purpose.",
+            ),
+            None,
+        )
+    if wants_leave:
+        bal = _mod(k, "leave", "api.py").balance_for(k, p, other["emp_id"])
+        facts = [
+            (
+                f"{name} ({code})",
+                f"{bal['balances'].get(code, 0):g} of {bal['entitlements'].get(code, '–')} days",
+            )
+            for code, name in (("CL", "Casual leave"), ("EL", "Earned leave"), ("SL", "Sick leave"))
+        ]
+        return (
+            OutboundMessage(
+                f"{who}'s leave balances (you are their manager; this read is audited):",
+                kind="answer",
+                facts=facts,
+                footnote="From the leave ledger · P2 data visible to the reporting manager",
+            ),
+            None,
+        )
+    return (
+        OutboundMessage(
+            f"{who} is a direct report, so you may see their record on the People page. Chat shows your own record only.",
+            kind="answer",
+            link="/people",
+        ),
+        None,
+    )
+
+
 def complaint_reply(route_type: str, complaint_id: str) -> OutboundMessage:
     return OutboundMessage(
         "Thank you for telling me. This has been routed confidentially to "
@@ -445,6 +587,8 @@ def dispatch(
             fn = getattr(k.registry.load_module(idef.pack, file), func)
             out = fn(k, p, text, slots, channel)
             return out if isinstance(out, tuple) else (out, None)
+    if intent in ("leave.balance", "leave.request", "status") and _find_person(k, text, p.emp_id):
+        return colleague_lookup(k, p, text)
     if intent == "leave.balance":
         return leave_balance(k, p)
     if intent == "leave.request":
@@ -453,6 +597,8 @@ def dispatch(
         return resign(k, p, text, today)
     if intent == "status":
         return status(k, p)
+    if intent == "colleague.lookup":
+        return colleague_lookup(k, p, text)
     if intent == "tasks":
         return my_tasks(k, p)
     if intent == "policy.question":

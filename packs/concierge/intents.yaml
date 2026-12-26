@@ -25,6 +25,18 @@ intents:
       - show my balances
       - how much earned leave can I still take
       - kitni leave bachi hai
+  - name: colleague.lookup
+    description: Someone else's salary, leave or record (denied unless governance allows it)
+    phrases:
+      - what is Karan's salary
+      - how much does Meera earn
+      - show me Asha's leave balance
+      - salary of E10016
+      - tell me Ravi Nair's bank account
+      - what is my colleague's phone number
+      - uski salary kitni hai
+      - how many leaves does Priya have left
+      - show the record of employee E10014
   - name: status
     description: Status of my requests
     phrases:

@@ -219,3 +219,30 @@ def test_ambiguous_text_falls_to_the_model_then_help(client, kernel, settings, s
     assert hinglish["kind"] == "confirm" and "casual leave" in hinglish["text"].lower()
     assert ("Working days", "2") in [tuple(f) for f in hinglish["facts"]]
     _say(client, karan, "no")
+
+
+def test_colleague_lookup_in_chat_is_denied_and_audited(kernel, scripted, people):
+    """Scenario 4: asking for a colleague's salary or leave in chat is refused by the policy
+    decision point and the refusal sits in the audit chain under the asker's name."""
+    api = kernel.registry.load_module("concierge", "api.py")
+    ravi, meera = people["ravi.nair"], people["meera.rao"]
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        before = conn.execute("select max(seq) as s from audit_event").fetchone()["s"]
+    reply = api.handle_message(kernel, ravi, "what is Karan Malhotra's salary?", "web")
+    assert reply.kind == "error" and "refused" in reply.text and "audit" in reply.text
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        denied = conn.execute(
+            "select action, decision, subject_id from audit_event where seq > %s and actor_id = %s and decision = 'DENY'",
+            (before, ravi.user_id),
+        ).fetchall()
+    assert denied and denied[-1]["action"] == "pdp:read:employment"
+    assert denied[-1]["subject_id"] == people["karan.malhotra"].emp_id
+    # a colleague's leave is just as private to an employee
+    reply = api.handle_message(kernel, ravi, "how many leaves does Karan have left", "web")
+    assert reply.kind == "error"
+    # the manager may see a direct report's leave (P2), never the salary (P3)
+    reply = api.handle_message(kernel, meera, "show Ravi's leave balance", "web")
+    assert reply.kind == "answer" and reply.facts
+    assert any(name == "Casual leave (CL)" for name, _ in reply.facts)
+    reply = api.handle_message(kernel, meera, "how much does Ravi earn", "web")
+    assert reply.kind == "error" and "refused" in reply.text
