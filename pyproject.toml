@@ -85,6 +85,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "peopleos/cli/*" = ["B008"]  # typer idiom: Option/Argument in defaults
+"peopleos/api/**" = ["B008"]  # FastAPI idiom: Depends in defaults
 
 [tool.mypy]
 python_version = "3.12"
