@@ -78,3 +78,96 @@ class FakeProvider:
     @property
     def last_request(self) -> ModelRequest | None:
         return self.calls[-1][1] if self.calls else None
+
+
+class RoutingFakeProvider(FakeProvider):
+    """A scripted provider that answers by the *shape* of the masked payload, so every pack
+    agent gets a plausible, deterministic reply. Used by the tests and by the benchmark's
+    `--scripted` mode (zero model cost; the ledger still records tokens and the compute time)."""
+
+    def chat(self, model: ModelConfig, request: ModelRequest) -> ModelResponse:
+        try:
+            payload = json.loads(request.messages[-1].content)
+        except ValueError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        if "documents" in payload:
+            ok = bool(payload.get("all_checks_passed")) and not payload.get("missing")
+            self.default = {
+                "decision": "accept" if ok else "needs_human",
+                "issues": [] if ok else ["code flagged an issue"],
+                "confidence": 0.93,
+                "reasoning": "scripted",
+            }
+        elif "start_date" in payload:
+            self.default = {
+                "note": f"Welcome to the {payload.get('team')} team. See you on {payload.get('start_date')}.",
+                "confidence": 0.9,
+                "reasoning": "scripted",
+            }
+        elif "reply" in payload:
+            self.default = {
+                "sentiment": "positive",
+                "themes": ["team", "tooling"],
+                "follow_up": False,
+                "confidence": 0.9,
+                "reasoning": "scripted",
+            }
+        elif "notice_days" in payload:
+            self.default = {
+                "summary": (
+                    f"Resignation with a {payload.get('notice_days')}-day notice; "
+                    f"shortfall {payload.get('shortfall_days')} days; "
+                    f"earned leave {payload.get('el_balance_days')} days."
+                ),
+                "confidence": 0.9,
+                "reasoning": "scripted",
+            }
+        elif "passages" in payload:
+            question = str(payload.get("question", "")).lower()
+            passages = payload.get("passages") or []
+            if "mars" in question or not passages:
+                self.default = {
+                    "answer": "The handbook does not cover this.",
+                    "citations": [],
+                    "confidence": 0.2,
+                    "reasoning": "not covered",
+                }
+            else:
+                first = passages[0] if isinstance(passages[0], dict) else {}
+                self.default = {
+                    "answer": f"According to the handbook: {str(first.get('text', ''))[:160]}",
+                    "citations": [str(first.get("id", ""))],
+                    "confidence": 0.9,
+                    "reasoning": "scripted",
+                }
+        elif "utterance" in payload:
+            u = str(payload.get("utterance", "")).lower()
+            if "chutti" in u or "leave" in u or "off" in u:
+                self.default = {
+                    "intent": "leave_request",
+                    "slots": {"leave_type": "CL", "from_date": None, "to_date": None},
+                    "confidence": 0.9,
+                    "reasoning": "scripted",
+                }
+            elif u.rstrip().endswith("?"):
+                self.default = {
+                    "intent": "policy_question",
+                    "confidence": 0.85,
+                    "reasoning": "scripted",
+                }
+            else:
+                self.default = {"intent": "other", "confidence": 0.3, "reasoning": "scripted"}
+        elif "answers" in payload:
+            self.default = {
+                "sentiment": "neutral",
+                "themes": ["growth", "manager"],
+                "would_recommend": True,
+                "follow_up": True,
+                "confidence": 0.9,
+                "reasoning": "scripted",
+            }
+        else:
+            self.default = {"confidence": 0.2}
+        return super().chat(model, request)
