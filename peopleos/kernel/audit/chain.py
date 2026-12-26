@@ -80,7 +80,8 @@ def compute_hash(values: dict[str, Any], prev_hash: str) -> str:
 def append(conn: psycopg.Connection[Any], ev: AuditEvent) -> tuple[int, str]:
     """Append one event inside the caller's transaction. Returns (seq, hash)."""
     conn.execute("select pg_advisory_xact_lock(%s)", (CHAIN_LOCK_ID,))
-    head = conn.execute("select hash from audit_event order by seq desc limit 1").fetchone()
+    # audit_head() is SECURITY DEFINER: the head is the true head, not the last row the caller may see
+    head = conn.execute("select hash from audit_head()").fetchone()
     prev_hash = head["hash"] if head else GENESIS
     values = asdict(ev)
     values["ts"] = ev.ts or datetime.now(UTC)
