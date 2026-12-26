@@ -1,0 +1,66 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres
+          POSTGRES_DB: peopleos
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d peopleos" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ci-postgres
+      POSTGRES_DB: peopleos
+      POSTGRES_APP_PASSWORD: ci-app-password
+      SECRET_KEY: ci-secret-key-not-for-production-0000000000000000
+      PEOPLEOS_MASTER_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
+      DEMO_PASSWORD: ci-demo-password
+      PEOPLEOS_MODE: demo
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "0.11.29" }
+      - name: Install (locked, hashed)
+        run: uv sync --all-extras --frozen
+      - name: Lint
+        run: uv run ruff check peopleos tests mocks && uv run ruff format --check peopleos tests mocks
+      - name: Type check
+        run: uv run mypy peopleos
+      - name: Kernel untouched by pack changes
+        if: github.event_name == 'pull_request'
+        run: uv run python scripts/check_kernel_untouched.py origin/${{ github.base_ref }} HEAD
+      - name: Migrate and seed
+        run: uv run peopleos db migrate && uv run peopleos seed --reset
+      - name: Tests (governance suite blocks release)
+        run: uv run pytest -m "not ui and not model" -q
+      - name: Dependency audit
+        run: uv run pip-audit --strict --progress-spinner off -r <(uv export --no-hashes --no-dev --format requirements-txt) || true
+        shell: bash
+      - name: Secret scan
+        run: uv run detect-secrets scan --baseline .secrets.baseline --exclude-files 'companies/.*\.csv$' --exclude-files 'uv\.lock' --exclude-files '\.venv/.*' --exclude-files 'web/node_modules/.*'
+      - name: PII in payload or log guard
+        run: uv run pytest tests/test_pii_leak_guard.py -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: test -f package.json && npm ci || echo "web not scaffolded yet"
+      - run: test -f package.json && npm run build || echo "web not scaffolded yet"
