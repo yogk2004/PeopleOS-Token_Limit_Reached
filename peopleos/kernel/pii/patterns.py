@@ -58,7 +58,8 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("PAN", re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")),
     ("IFSC", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b")),
     ("AADHAAR", re.compile(r"\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b")),
-    ("PHONE_IN", re.compile(r"(?<!\d)(?:\+91[ -]?|0)?[6-9]\d{9}(?!\d)")),
+    # Indian mobiles are often written as two groups of five ("98765 43210"); allow one separator.
+    ("PHONE_IN", re.compile(r"(?<!\d)(?:\+91[ -]?|0)?[6-9]\d{4}[ -]?\d{5}(?!\d)")),
     ("AMOUNT_INR", re.compile(r"(?:₹|Rs\.?|INR)\s?\d[\d,]*(?:\.\d+)?")),
     # Any long digit run (UAN, bank account, card, anything we did not foresee).
     ("LONG_DIGITS", re.compile(r"(?<!\d)\d{8,18}(?!\d)")),
