@@ -1,0 +1,38 @@
+# Benchmark harness configuration (brief section 7). `peopleos benchmark run` reads this file;
+# flags override the sizes. Everything under `projection` and `modelled` is an INPUT, not a
+# measurement: edit it to your numbers. Measured figures come from the cost ledger and the
+# step table of the runs the harness actually drove.
+schema_version: 1
+seed: 42
+sizes: { onboarding: 200, exit: 150, leave: 500, helpdesk: 500 }
+fault_rate: 0.10              # share of connector calls (500 / timeout / duplicate) and model calls that fail
+
+# Simulated time a named person takes to act, added on the benchmark clock before each touch.
+# Cycle time is reported both as machine time and as this simulated calendar time.
+human_latency:
+  candidate: P2D
+  manager_confirm: PT4H
+  back_office: PT6H
+  reserved: P1D
+  employee: P1D
+
+helpdesk:
+  distinct_questions: 40      # drawn from the handbook topics; repeats exercise the semantic cache
+  repeat_share: 0.6           # share of asks that repeat an earlier question (near-verbatim)
+
+projection:
+  members: 1795
+  monthly_volume:             # at TBO's headcount; assumptions, stated on the dashboard
+    onboarding: 27            # ~18% annual hiring on 1,795 members, spread over 12 months
+    exit: 22                  # ~15% annual attrition
+    leave: 2154               # 1.2 requests per member per month
+    helpdesk: 1436            # 0.8 questions per member per month
+  fixed_inr_per_month:
+    hosting: 0                # the demo runs on this laptop; a 4 GB cloud VM is roughly 1500
+    gpu: 0                    # no GPU in any hardware profile
+    provider_subscriptions: 0 # free tiers (demo only); paid plans go here
+
+modelled:                     # list-price model of one run, for the modelled-vs-measured view
+  tokens_per_model_call: { in: 900, out: 180 }
+  model_calls_per_run: { onboarding: 3, exit: 2, leave: 0, helpdesk: 1 }
+  reference_model: gpt-oss-20b-groq
