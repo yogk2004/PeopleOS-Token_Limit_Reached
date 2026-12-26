@@ -19,13 +19,18 @@ def ingest(
     path: Path | None = typer.Option(
         None, help="Folder of markdown files (default policies/handbook)"
     ),
+    docs: bool = typer.Option(
+        False, "--docs", help="Index docs/POLICY_AUTHORING.md for the policy help chatbot instead"
+    ),
 ) -> None:
-    """Chunk and embed the handbook into doc_chunk (idempotent per file)."""
+    """Chunk and embed the handbook (or the authoring guide) into doc_chunk, idempotent per file."""
     from peopleos.kernel import rag
     from peopleos.kernel.db import DbContext, get_db
+    from peopleos.settings import REPO_ROOT
 
+    files = [REPO_ROOT / "docs" / "POLICY_AUTHORING.md"] if docs else None
     with get_db().tx(ctx=DbContext.system()) as conn:
-        counts = rag.ingest(conn, path)
+        counts = rag.ingest(conn, path, files=files)
     console.print(f"[green]ingested[/green] {counts['chunks']} chunks from {counts['files']} files")
 
 

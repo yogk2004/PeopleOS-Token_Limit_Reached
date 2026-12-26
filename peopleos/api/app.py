@@ -20,6 +20,7 @@ from peopleos.api.routers import (
     health,
     models,
     people,
+    policies,
     runs,
     tasks,
 )
@@ -101,6 +102,7 @@ def create_app(registry: Registry | None = None) -> FastAPI:
         people.router,
         governance.router,
         dashboard.router,
+        policies.router,
     ):
         app.include_router(router, prefix="/api")
     # packs plug their own routes in under /api without touching the kernel
