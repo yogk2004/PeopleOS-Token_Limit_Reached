@@ -46,11 +46,9 @@ def notify(
 
 
 def preferred_channels(conn: psycopg.Connection[Any], user_id: str) -> tuple[str, ...]:
-    """Channels a person has linked (Slack/Teams identity links live in org_config for the demo)."""
-    row = conn.execute(
-        "select value from org_config where key = %s", (f"channels:{user_id}",)
-    ).fetchone()
-    if not row:
-        return ("web",)
-    links = row["value"] if isinstance(row["value"], dict) else json.loads(row["value"])
-    return ("web", *[k for k, v in links.items() if v])
+    """Web plus every chat channel the person has linked (`channel_identity`)."""
+    rows = conn.execute(
+        "select distinct channel from channel_identity where user_id = %s order by channel",
+        (user_id,),
+    ).fetchall()
+    return ("web", *[str(r["channel"]) for r in rows if r["channel"] != "web"])
