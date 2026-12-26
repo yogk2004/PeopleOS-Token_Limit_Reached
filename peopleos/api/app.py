@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -90,6 +91,15 @@ def create_app(registry: Registry | None = None) -> FastAPI:
     # packs plug their own routes in under /api without touching the kernel
     for _pack, pack_router in (registry or Registry.load()).api_routers():
         app.include_router(pack_router, prefix="/api")
+    # channel adapters (peopleos/channels/, an extension) mount their webhooks the same way
+    try:
+        channels_api = importlib.import_module("peopleos.channels.api")
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("peopleos.channels", "peopleos.channels.api"):
+            raise
+        channels_api = None
+    if channels_api is not None:
+        app.include_router(channels_api.router, prefix="/api")
     return app
 
 

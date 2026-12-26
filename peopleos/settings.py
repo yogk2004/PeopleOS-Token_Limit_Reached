@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     slack_signing_secret: str = ""
     teams_app_id: str = ""
     teams_app_password: str = ""
+    web_base_url: str = ""  # absolute URL of the web app for links in chat messages
+    channel_link_by_email: bool = (
+        True  # link a Slack/Teams user to the account with the same verified e-mail
+    )
 
     github_url: str = ""
 
@@ -93,6 +97,11 @@ class Settings(BaseSettings):
     @property
     def company_dir(self) -> Path:
         return REPO_ROOT / "companies" / self.company
+
+    @property
+    def web_url(self) -> str:
+        """Where chat cards link to (the local dev server unless WEB_BASE_URL says otherwise)."""
+        return (self.web_base_url or f"http://127.0.0.1:{self.web_port}").rstrip("/")
 
     @property
     def is_production(self) -> bool:

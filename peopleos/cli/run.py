@@ -1,4 +1,4 @@
-"""`peopleos run api|worker|mocks|web`."""
+"""`peopleos run api|worker|mocks|web|channels`."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import os
 
 import typer
 
-run_app = typer.Typer(help="Run a process: api, worker, mocks or web.", no_args_is_help=True)
+run_app = typer.Typer(
+    help="Run a process: api, worker, mocks, web or channels.", no_args_is_help=True
+)
 
 
 @run_app.command()
@@ -72,6 +74,21 @@ def web(port: int | None = None, api_port: int | None = None, install: bool = Tr
         f"web: http://127.0.0.1:{env['WEB_PORT']}  (API proxied to 127.0.0.1:{env['API_PORT']})"
     )
     raise typer.Exit(subprocess.call([npm, "run", "dev"], cwd=web_dir, env=env))
+
+
+@run_app.command()
+def channels(
+    poll: float = typer.Option(2.0, "--poll", help="seconds between outbox sweeps"),
+    once: bool = typer.Option(False, "--once", help="one outbox sweep, then exit"),
+    socket_mode: bool = typer.Option(
+        True, "--socket-mode/--no-socket-mode", help="connect to Slack over Socket Mode"
+    ),
+) -> None:
+    """Start the chat channels: Slack Socket Mode (no public URL) and outbox delivery for every
+    configured channel. Teams receives messages through the API; this loop sends its replies."""
+    from peopleos.channels.runner import main
+
+    main(poll_seconds=poll, once=once, socket_mode=socket_mode)
 
 
 def register(app: typer.Typer) -> None:
