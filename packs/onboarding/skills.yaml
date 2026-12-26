@@ -1,0 +1,85 @@
+skills:
+  - name: onboarding.facts
+    title: Read the new joiner's record (P2 facts only)
+    action: read:person
+    is_write: false
+    data_classes: [P2]
+    python: skills.py:facts
+  - name: onboarding.request_documents
+    title: Ask the candidate for documents and record consent
+    action: onboarding.docs.request
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:request_documents
+  - name: onboarding.doc_features
+    title: Merge the document features the API extracted in code
+    action: docs.read_masked
+    is_write: false
+    data_classes: [P2]
+    python: skills.py:doc_features
+  - name: it.allocate_asset
+    title: Allocate the laptop bundle
+    action: asset.allocate
+    is_write: true
+    data_classes: [P1, P2]
+    required_scope: asset:allocate
+    agent_account: agent:provisioner
+    connector: it_assets
+    python: skills.py:allocate_asset
+  - name: it.create_account
+    title: Create the email and directory account
+    action: account.create
+    is_write: true
+    data_classes: [P2]
+    required_scope: account:create
+    agent_account: agent:provisioner
+    connector: it_directory
+    python: skills.py:create_account
+  - name: admin.issue_access_card
+    title: Issue the access card and a seat
+    action: access_card.issue
+    is_write: true
+    data_classes: [P2]
+    required_scope: access_card:issue
+    agent_account: agent:provisioner
+    connector: admin_facilities
+    python: skills.py:issue_access_card
+  - name: finance.setup_payroll
+    title: Create the payroll master record and check PF
+    action: payroll.setup
+    is_write: true
+    data_classes: [P2]
+    required_scope: payroll:setup
+    agent_account: agent:provisioner
+    connector: payroll
+    python: skills.py:setup_payroll
+  - name: onboarding.ready_check
+    title: Join-ready check; chase laggards
+    action: onboarding.ready_check
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:ready_check
+  - name: onboarding.draft_day1_plan
+    title: Draft the buddy and day-1 plan from the team template
+    action: onboarding.day1_plan.draft
+    is_write: false
+    data_classes: [P2]
+    python: skills.py:draft_day1_plan
+  - name: onboarding.send_welcome_pack
+    title: Send the welcome pack and request policy e-acknowledgements
+    action: notify.send
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:send_welcome_pack
+  - name: onboarding.checkin_request
+    title: Ask the day-30 check-in question in chat
+    action: notify.send
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:checkin_request
+  - name: onboarding.checkin_record
+    title: Store the check-in summary for HR
+    action: record.note
+    is_write: true
+    data_classes: [P1]
+    python: skills.py:checkin_record

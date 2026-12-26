@@ -1,0 +1,17 @@
+connectors:
+  - name: it_assets
+    kind: http
+    owner_role: it_owner
+    description: IT asset management (laptops, monitors, phones). Mock in docker compose; a real CMDB has the same shape.
+  - name: it_directory
+    kind: http
+    owner_role: it_owner
+    description: Email and directory accounts.
+  - name: admin_facilities
+    kind: http
+    owner_role: admin_owner
+    description: Access cards and seats.
+  - name: payroll
+    kind: http
+    owner_role: finance_owner
+    description: Payroll master data and final settlements. Payroll refuses a settlement release without a human approval reference.

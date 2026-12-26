@@ -1,0 +1,274 @@
+workflow: onboarding.v1
+version: "1.0.0"
+title: Onboarding (offer accepted to day 30)
+description: >
+  Fifteen journey steps. Rules decide dates and bundles, skills provision through idempotent
+  connectors, three small model steps handle language. Humans appear only on exceptions, one
+  candidate action and the manager's one-tap confirmation.
+budget_inr: 3.00
+tags: [onboarding, journey]
+trigger:
+  event: hris.offer.accepted
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+  inputs: { offer: "{{ event.offer }}" }
+steps:
+  - id: ingest
+    type: set
+    title: "1. Offer-accepted event received"
+    set: { offer: "{{ inputs.offer }}" }
+
+  - id: facts
+    type: skill
+    title: "2. Draft employee record"
+    skill: onboarding.facts
+    params: { offer: "{{ vars.offer }}" }
+    save_as: joiner
+
+  - id: joining_date
+    type: rule
+    title: "2. Joining date against the candidate's notice"
+    rule: onboarding.joining_date
+    inputs:
+      offer_date: "{{ vars.joiner.offer_date }}"
+      candidate_notice_days: "{{ vars.joiner.candidate_notice_days }}"
+      proposed_join_date: "{{ vars.joiner.proposed_join_date }}"
+
+  - id: joining_exception
+    type: human_task
+    title: "2. Joining date is not feasible: agree a new date with the candidate"
+    when: "{{ not steps.joining_date.feasible }}"
+    kind: exception
+    assignees: [hr_bp]
+    evidence:
+      earliest_join_date: "{{ steps.joining_date.earliest_join_date }}"
+      shortfall_days: "{{ steps.joining_date.shortfall_days }}"
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: hr_head }
+
+  - id: request_docs
+    type: skill
+    title: "3. Request documents and capture consent"
+    skill: onboarding.request_documents
+    params: { notice_version: "2026.1" }
+    save_as: docs_request
+
+  - id: await_docs
+    type: wait
+    title: "3. Waiting for the candidate's documents"
+    until_event: onboarding.docs.submitted
+    timeout: P3D
+    reminders: [PT24H, PT48H]
+    on_timeout: human_task
+    human_touch_kind: candidate
+
+  - id: doc_features
+    type: skill
+    title: "4. Document features (extracted in code, no identifiers)"
+    skill: onboarding.doc_features
+    params:
+      documents: "{{ steps.await_docs.event.documents if 'event' in steps.await_docs else [] }}"
+      required: "{{ vars.docs_request.required }}"
+
+  - id: verify_docs
+    type: agent
+    title: "4. Verify documents"
+    agent: doc_verifier
+    confidence_threshold: 0.85
+    review_roles: [hr_bp]
+    inputs:
+      documents: "{{ steps.doc_features.documents }}"
+      missing: "{{ steps.doc_features.missing }}"
+      all_checks_passed: "{{ steps.doc_features.all_checks_passed }}"
+
+  - id: doc_exception
+    type: human_task
+    title: "5. Document issue: HR review"
+    when: "{{ steps.verify_docs.decision != 'accept' }}"
+    kind: exception
+    assignees: [hr_bp]
+    evidence:
+      decision: "{{ steps.verify_docs.decision }}"
+      issues: "{{ steps.verify_docs.issues if 'issues' in steps.verify_docs else [] }}"
+      code_issues: "{{ steps.doc_features.issues }}"
+      missing: "{{ steps.doc_features.missing }}"
+    sla: { remind: PT24H, escalate_after: PT48H, escalate_to: hr_head }
+
+  - id: asset_bundle
+    type: rule
+    title: "6. Role and grade decide the asset bundle"
+    rule: onboarding.asset_bundle
+    inputs:
+      band_key: "{{ vars.joiner.band_key }}"
+      job_family: "{{ vars.joiner.job_family }}"
+      requested_extras: "{{ vars.joiner.requested_extras }}"
+
+  - id: asset_exception
+    type: human_task
+    title: "11. Non-standard asset request"
+    when: "{{ steps.asset_bundle.exception }}"
+    action: asset.nonstandard
+    evidence:
+      items: "{{ steps.asset_bundle.exception_items }}"
+      bundle: "{{ steps.asset_bundle.bundle }}"
+    on_reject: provision
+
+  - id: provision
+    type: parallel
+    title: "7-10. Provision IT, Admin and Payroll"
+    branches:
+      - id: laptop
+        title: "7. Allocate the laptop bundle"
+        steps:
+          - id: allocate_laptop
+            type: skill
+            title: "7. Allocate laptop"
+            skill: it.allocate_asset
+            params:
+              bundle: "{{ steps.asset_bundle.bundle }}"
+              laptop: "{{ steps.asset_bundle.laptop }}"
+              monitor: "{{ steps.asset_bundle.monitor }}"
+              phone: "{{ steps.asset_bundle.phone or ('asset_exception' in steps and 'decision' in steps.asset_exception and steps.asset_exception.decision == 'approved' and 'phone' in steps.asset_bundle.exception_items) }}"
+            on_error: { retry: 3, backoff: PT2S, then: human_task }
+      - id: account
+        title: "8. Email and directory"
+        steps:
+          - id: create_account
+            type: skill
+            title: "8. Create email and directory account"
+            skill: it.create_account
+            params: { title: "{{ vars.joiner.title }}", team: "{{ vars.joiner.team }}" }
+            on_error: { retry: 3, backoff: PT2S, then: human_task }
+      - id: access
+        title: "9. Access card and seat"
+        steps:
+          - id: issue_card
+            type: skill
+            title: "9. Issue access card and seat"
+            skill: admin.issue_access_card
+            params: { join_date: "{{ steps.joining_date.suggested_join_date }}", team: "{{ vars.joiner.team }}" }
+            on_error: { retry: 3, backoff: PT2S, then: human_task }
+      - id: payroll
+        title: "10. Payroll and PF"
+        steps:
+          - id: setup_payroll
+            type: skill
+            title: "10. Payroll setup and PF check"
+            skill: finance.setup_payroll
+            save_as: payroll
+            on_error: { retry: 3, backoff: PT2S, then: human_task }
+          - id: uan_exception
+            type: human_task
+            title: "10. UAN missing: collect before the first payroll"
+            when: "{{ vars.payroll.uan_missing }}"
+            kind: exception
+            assignees: [hr_bp]
+            evidence: { flags: "{{ vars.payroll.flags }}" }
+
+  - id: ready_check
+    type: skill
+    title: "12. Join-ready check; chase laggards"
+    skill: onboarding.ready_check
+    params:
+      docs_ok: "{{ steps.verify_docs.decision == 'accept' or 'doc_exception' in steps }}"
+
+  - id: ready_wait
+    type: wait
+    title: "12. Waiting for the pending systems"
+    when: "{{ not steps.ready_check.ready }}"
+    until_event: onboarding.ready
+    timeout: PT24H
+    reminders: [PT12H]
+    on_timeout: human_task
+
+  - id: day1_plan
+    type: skill
+    title: "13. Draft buddy and day-1 plan"
+    skill: onboarding.draft_day1_plan
+    params: { team: "{{ vars.joiner.team }}" }
+    save_as: plan
+
+  - id: buddy_confirm
+    type: human_task
+    title: "13. Manager confirms buddy and day-1 plan"
+    kind: approval
+    assignees: [reporting_manager]
+    human_touch_kind: manager_confirm
+    evidence:
+      buddy: "{{ vars.plan.buddy_token }}"
+      plan: "{{ vars.plan.plan }}"
+    sla: { remind: PT24H, escalate_after: PT48H, escalate_to: hr_bp }
+
+  - id: welcome_note
+    type: agent
+    title: "14. Welcome note (template, lightly personalised)"
+    agent: welcome_writer
+    confidence_threshold: 0.6
+    on_low_confidence: fallback_rule
+    fallback_rule: onboarding.welcome_template
+    inputs:
+      role: "{{ vars.joiner.title }}"
+      team: "{{ vars.joiner.team }}"
+      start_date: "{{ steps.joining_date.suggested_join_date }}"
+      buddy: "{{ vars.plan.buddy_token }}"
+      city: "{{ vars.joiner.city }}"
+
+  - id: welcome_send
+    type: skill
+    title: "14. Send welcome pack and request e-acknowledgements"
+    skill: onboarding.send_welcome_pack
+    params:
+      note: "{{ steps.welcome_note.note }}"
+      acks: [code_of_conduct, it_acceptable_use, posh_policy, leave_policy]
+
+  - id: await_ack
+    type: wait
+    title: "14. Waiting for policy e-acknowledgements"
+    until_event: onboarding.policies.acknowledged
+    timeout: P7D
+    on_timeout: continue
+    human_touch_kind: candidate
+
+  - id: day30_wait
+    type: wait
+    title: "15. Thirty days after joining"
+    timeout: P30D
+    on_timeout: continue
+
+  - id: checkin_ask
+    type: skill
+    title: "15. Day-30 check-in question"
+    skill: onboarding.checkin_request
+
+  - id: checkin_wait
+    type: wait
+    title: "15. Waiting for the check-in reply"
+    until_event: onboarding.checkin.replied
+    timeout: P5D
+    on_timeout: continue
+    human_touch_kind: employee
+
+  - id: checkin_summary
+    type: agent
+    title: "15. Summarise the check-in for HR"
+    agent: checkin_insights
+    when: "{{ 'event' in steps.checkin_wait }}"
+    confidence_threshold: 0.6
+    on_low_confidence: fallback_rule
+    fallback_rule: onboarding.checkin_fallback
+    inputs:
+      reply: "{{ steps.checkin_wait.event.reply if 'event' in steps.checkin_wait else '' }}"
+      reply_length: "{{ len(steps.checkin_wait.event.reply) if 'event' in steps.checkin_wait else 0 }}"
+
+  - id: checkin_record
+    type: skill
+    title: "15. Record the summary"
+    skill: onboarding.checkin_record
+    when: "{{ 'event' in steps.checkin_wait }}"
+    params:
+      sentiment: "{{ steps.checkin_summary.sentiment }}"
+      themes: "{{ steps.checkin_summary.themes }}"
+      follow_up: "{{ steps.checkin_summary.follow_up }}"
+
+  - id: done
+    type: end
+    title: "Journey complete"

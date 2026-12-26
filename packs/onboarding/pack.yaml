@@ -1,0 +1,11 @@
+pack: onboarding
+version: "1.0.0"
+title: Onboarding
+description: >
+  Offer accepted to day 30 in fifteen journey steps. Rules decide dates and bundles, skills call
+  IT, Admin and Payroll through idempotent connectors, two small model steps personalise text and
+  one verifies document features. Humans appear only on exceptions, a candidate action and a
+  manager's one-tap confirmation.
+owner_role: hr_ops
+requires_kernel: ">=0.1.0"
+docs: README.md
