@@ -1,0 +1,96 @@
+workflow: leave.v1
+version: "1.0.0"
+pack: leave
+title: Leave request
+description: Rules decide; the manager taps once for long leave at short notice; over-entitlement is reserved for the policy owner.
+trigger:
+  event: leave.requested
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+  inputs: { request: "{{ event.request }}" }
+  acting_as: requester
+budget_inr: 0.5
+tags: [leave, rules-only]
+steps:
+  - id: intake
+    type: set
+    title: "1. Request received"
+    set: { request: "{{ inputs.request }}" }
+
+  - id: plan
+    type: skill
+    title: "2. Working days, balance and entitlement"
+    skill: leave.plan
+    params:
+      leave_type: "{{ vars.request.leave_type }}"
+      from_date: "{{ vars.request.from_date }}"
+      to_date: "{{ vars.request.to_date }}"
+      reason: "{{ vars.request.reason }}"
+    save_as: plan
+
+  - id: check
+    type: rule
+    title: "3. Entitlement and notice rules"
+    rule: leave.entitlement_check
+    inputs:
+      leave_type: "{{ vars.plan.leave_type }}"
+      days_requested: "{{ vars.plan.working_days }}"
+      balance_days: "{{ vars.plan.balance_days }}"
+      from_date: "{{ vars.plan.from_date }}"
+      submitted_on: "{{ vars.plan.submitted_on }}"
+      working_days_requested: "{{ vars.plan.working_days }}"
+
+  - id: manager_review
+    type: human_task
+    title: "4. Long leave at short notice: manager decides"
+    when: "{{ steps.check.decision == 'manager_review' }}"
+    kind: approval
+    assignees: [reporting_manager]
+    human_touch_kind: manager_confirm
+    evidence:
+      request: "{{ vars.plan }}"
+      lead_days: "{{ steps.check.lead_days }}"
+    sla: { remind: PT24H, escalate_after: PT48H, escalate_to: hr_bp }
+    on_reject: declined
+
+  - id: exception
+    type: human_task
+    title: "4. Over entitlement: policy owner decides (reserved)"
+    when: "{{ steps.check.decision == 'exception' }}"
+    action: leave.over_entitlement
+    evidence:
+      request: "{{ vars.plan }}"
+      excess_days: "{{ vars.plan.working_days - vars.plan.balance_days }}"
+    on_reject: declined
+
+  - id: post
+    type: skill
+    title: "5. Post to the ledger and tell everyone"
+    skill: leave.post
+    params:
+      plan: "{{ vars.plan }}"
+      rule_version: "{{ steps.check.rule_version }}"
+      decided_by: "{{ 'manager' if steps.check.decision == 'manager_review' else ('policy owner' if steps.check.decision == 'exception' else 'rule') }}"
+
+  - id: certificate_wait
+    type: wait
+    title: "6. Sick leave beyond two days: certificate within seven days"
+    when: "{{ steps.check.sick_needs_certificate }}"
+    until_event: leave.certificate.submitted
+    timeout: P7D
+    on_timeout: human_task
+    human_touch_kind: employee
+
+  - id: done
+    type: end
+
+  - id: declined
+    type: skill
+    title: "Declined"
+    skill: leave.decline
+    params:
+      plan: "{{ vars.plan }}"
+      decided_by: "{{ 'your manager' if steps.check.decision == 'manager_review' else 'the policy owner' }}"
+
+  - id: finish
+    type: end

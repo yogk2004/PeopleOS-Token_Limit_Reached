@@ -1,0 +1,10 @@
+pack: leave
+version: "1.0.0"
+title: Leave
+description: >
+  Leave requests decided by rules in code, no model: within balance and notice is approved by rule;
+  long leave at short notice is the manager's one tap; anything over entitlement is a policy
+  exception reserved for the leave policy owner. Sick leave beyond two days asks for a certificate.
+owner_role: hr_ops
+requires_kernel: ">=0.1"
+docs: docs/USER_GUIDE.md#leave

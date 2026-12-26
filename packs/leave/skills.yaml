@@ -1,0 +1,19 @@
+skills:
+  - name: leave.plan
+    title: Working days, balance and entitlement for the request
+    action: read:leave_ledger
+    is_write: false
+    data_classes: [P2]
+    python: skills.py:plan
+  - name: leave.post
+    title: Post the approved leave to the ledger and tell the people involved
+    action: leave.post
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:post
+  - name: leave.decline
+    title: Tell the employee the request was declined
+    action: notify.send
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:decline
