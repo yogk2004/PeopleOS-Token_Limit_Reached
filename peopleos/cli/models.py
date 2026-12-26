@@ -1,0 +1,607 @@
+"""`peopleos models list|test|eval|payloads|costs|calibration|rules-only`: the gateway, measured."""
+
+from __future__ import annotations
+
+import json
+import re
+import statistics
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import typer
+import yaml
+from rich.console import Console
+from rich.table import Table
+
+from peopleos.settings import REPO_ROOT
+
+models_app = typer.Typer(
+    help="Model gateway: list models, test a profile, run evals, view payloads and costs.",
+    no_args_is_help=True,
+)
+console = Console()
+PING_PAYLOAD = {"task": "ping", "instruction": "return exactly this object", "expect": {"ok": True}}
+
+
+def _gateway(profile: str | None = None) -> Any:
+    from peopleos.kernel.models.gateway import build_gateway
+
+    return build_gateway(hardware_profile=profile)
+
+
+def _system_conn() -> Any:
+    from peopleos.kernel.db import DbContext, get_db
+
+    return get_db().tx(ctx=DbContext.system())
+
+
+# ---------------------------------------------------------------------------------------- list
+@models_app.command("list")
+def list_models() -> None:
+    """Every configured model with hosting, price (and where it came from), licence and tier use."""
+    gw = _gateway()
+    cfg = gw.config
+    t = Table(
+        title=f"Models (price table {cfg.price_table_version}, 1 USD = {cfg.fx_inr_per_usd} INR)"
+    )
+    for col in (
+        "key",
+        "provider",
+        "hosted",
+        "USD/Mtok in/out",
+        "price source",
+        "licence",
+        "data",
+        "state",
+    ):
+        t.add_column(col)
+    for key, m in cfg.models.items():
+        p = cfg.provider_of(m)
+        reason = gw.eligibility(m)
+        t.add_row(
+            key,
+            f"{m.provider}: {m.name}",
+            f"{p.hosting.region} ({'free tier' if p.is_free_tier else 'local' if p.is_local else 'paid'})",
+            f"{m.price_usd_per_mtok.input:g} / {m.price_usd_per_mtok.output:g}",
+            m.price_confidence,
+            m.licence[:38],
+            ",".join(m.allowed_data_classes),
+            "[green]eligible[/green]" if reason is None else f"[yellow]{reason}[/yellow]",
+        )
+    console.print(t)
+    t2 = Table(title=f"Tier chains on profile {gw.profile_key} (mode: {gw.settings.peopleos_mode})")
+    t2.add_column("tier")
+    t2.add_column("chain (primary -> failover)")
+    t2.add_column("note")
+    for tier, tc in cfg.tiers.items():
+        t2.add_row(tier, " -> ".join(m.key for m in gw.chain(tier)), tc.description)
+    console.print(t2)
+
+
+# ---------------------------------------------------------------------------------------- test
+def _ping(gw: Any, model: Any) -> dict[str, Any]:
+    from peopleos.kernel.models.providers import ChatMessage, ModelRequest, ProviderError
+
+    provider = gw.providers[model.provider]
+    request = ModelRequest(
+        [
+            ChatMessage(
+                "system",
+                "You echo test payloads. Reply with a single JSON object and nothing else.",
+            ),
+            ChatMessage("user", json.dumps(PING_PAYLOAD)),
+        ],
+        max_tokens=min(model.max_tokens, 200),
+    )
+    t0 = time.perf_counter()
+    try:
+        r = provider.chat(model, request)
+    except ProviderError as exc:
+        return {
+            "ok": False,
+            "detail": str(exc),
+            "latency_ms": int((time.perf_counter() - t0) * 1000),
+        }
+    parsed = r.json() or {}
+    priced = gw.cost.price(
+        model, tokens_in=r.tokens_in, tokens_out=r.tokens_out, compute_seconds=r.compute_seconds
+    )
+    return {
+        "ok": True,
+        "json_ok": parsed.get("ok") is True or parsed.get("expect", {}).get("ok") is True,
+        "latency_ms": r.latency_ms,
+        "tokens_in": r.tokens_in,
+        "tokens_out": r.tokens_out,
+        "reasoning_tokens": r.reasoning_tokens,
+        "served_model": r.served_model,
+        "cost_inr": priced.cost_inr,
+        "list_cost_inr": priced.list_cost_inr,
+        "response": r,
+        "priced": priced,
+    }
+
+
+@models_app.command("test")
+def test_profile(
+    profile: str | None = typer.Argument(None, help="hardware profile (default: active)"),
+    tiers: str = typer.Option("T1,T2,T3", "--tiers", help="comma-separated tiers to exercise"),
+    record: bool = typer.Option(True, "--record/--no-record", help="write cost ledger rows"),
+) -> None:
+    """Call every model a profile can use with a tiny JSON prompt and report what really answered."""
+    from peopleos.kernel.errors import DatabaseUnavailable
+
+    gw = _gateway(profile)
+    t = Table(title=f"models test: profile {gw.profile_key}")
+    for col in ("tier", "model", "where", "result", "latency", "tokens in/out", "INR paid / list"):
+        t.add_column(col)
+    ledger_notes: list[str] = []
+    rc = 0
+    seen: set[str] = set()
+    for tier in [x.strip() for x in tiers.split(",") if x.strip()]:
+        for model in gw.chain(tier):
+            p = gw.config.provider_of(model)
+            where = f"{p.hosting.region}: {p.hosting.location[:28]}"
+            reason = gw.eligibility(model)
+            if reason:
+                t.add_row(tier, model.key, where, f"[yellow]skipped: {reason}[/yellow]", "", "", "")
+                continue
+            if model.key in seen:
+                t.add_row(tier, model.key, where, "[dim]tested above[/dim]", "", "", "")
+                continue
+            seen.add(model.key)
+            res = _ping(gw, model)
+            if res["ok"]:
+                verdict = (
+                    "[green]ok[/green]" if res["json_ok"] else "[yellow]answered, JSON off[/yellow]"
+                )
+                t.add_row(
+                    tier,
+                    model.key,
+                    where,
+                    f"{verdict} ({res['served_model'] or model.name})",
+                    f"{res['latency_ms']} ms",
+                    f"{res['tokens_in']}/{res['tokens_out']}"
+                    + (
+                        f" (+{res['reasoning_tokens']} reasoning)"
+                        if res["reasoning_tokens"]
+                        else ""
+                    ),
+                    f"{res['cost_inr']:.5f} / {res['list_cost_inr']:.5f}",
+                )
+                if record:
+                    try:
+                        with _system_conn() as conn:
+                            gw.cost.record(
+                                conn,
+                                kind="llm",
+                                provider=model.provider,
+                                model=model.key,
+                                tier=tier,
+                                hosting_region=p.hosting.region,
+                                tokens_in=res["tokens_in"],
+                                tokens_out=res["tokens_out"],
+                                priced=res["priced"],
+                                compute_seconds=res["response"].compute_seconds,
+                                latency_ms=res["latency_ms"],
+                                tag="models test",
+                            )
+                    except DatabaseUnavailable:
+                        ledger_notes.append("cost ledger not written: database is down")
+            else:
+                rc = 1
+                t.add_row(
+                    tier,
+                    model.key,
+                    where,
+                    f"[red]{res['detail'][:90]}[/red]",
+                    f"{res['latency_ms']} ms",
+                    "",
+                    "",
+                )
+    console.print(t)
+    for n in sorted(set(ledger_notes)):
+        console.print(f"[yellow]{n}[/yellow]")
+    console.print(
+        "Missing local models are reported, never mocked: `peopleos hardware pull` installs them."
+    )
+    raise typer.Exit(rc)
+
+
+# ---------------------------------------------------------------------------------------- eval
+def load_eval_sets(root: Path | None = None) -> list[dict[str, Any]]:
+    root = root or (REPO_ROOT / "config" / "eval")
+    sets: list[dict[str, Any]] = []
+    for path in sorted(root.glob("*.yaml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data["path"] = str(path)
+        sets.append(data)
+    return sets
+
+
+def run_eval(
+    gw: Any,
+    eval_set: dict[str, Any],
+    *,
+    tier: str = "T1",
+    limit: int = 0,
+    model_key: str | None = None,
+) -> dict[str, Any]:
+    """Run one labelled set through the gateway, record calibration bins and an eval_run row."""
+    from peopleos.kernel.errors import KernelError
+
+    task = str(eval_set["task"])
+    labels = list(eval_set.get("labels", []))
+    instruction = str(eval_set.get("instruction", "")).strip()
+    system_prompt = (
+        f"{instruction}\n\nAllowed labels: {json.dumps(labels)}.\n"
+        'Return {"label": <one allowed label>, "confidence": <0..1>, "reasoning": <one short sentence>}.'
+    )
+    examples = list(eval_set.get("examples", []))
+    if limit:
+        examples = examples[:limit]
+    run_id = f"eval:{task}:{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+    per_model: dict[str, dict[str, Any]] = {}
+    failures: list[str] = []
+    if model_key:
+        chain_backup = gw.config.tiers[tier].failover, gw.config.tiers[tier].primary
+        gw.config.tiers[tier].primary, gw.config.tiers[tier].failover = model_key, []
+    try:
+        for i, ex in enumerate(examples):
+            with _system_conn() as conn:
+                try:
+                    call = gw.complete(
+                        conn,
+                        tier=tier,
+                        purpose=f"eval:{task}",
+                        system_prompt=system_prompt,
+                        payload=ex["input"],
+                        run_id=run_id,
+                    )
+                except KernelError as exc:
+                    failures.append(f"#{i}: {exc}")
+                    continue
+                parsed = call.parsed or {}
+                predicted = str(parsed.get("label", "")).strip()
+                try:
+                    conf = min(max(float(parsed.get("confidence", 0.0)), 0.0), 1.0)
+                except (TypeError, ValueError):
+                    conf = 0.0
+                correct = predicted == str(ex["label"])
+                gw.calibrator.record(conn, call.model_key, task, conf, correct)
+                stat = per_model.setdefault(
+                    call.model_key,
+                    {
+                        "n": 0,
+                        "correct": 0,
+                        "latencies": [],
+                        "cost_inr": 0.0,
+                        "list_cost_inr": 0.0,
+                        "provider": call.provider,
+                        "wrong": [],
+                    },
+                )
+                stat["n"] += 1
+                stat["correct"] += int(correct)
+                stat["latencies"].append(call.latency_ms)
+                stat["cost_inr"] += call.cost_inr
+                stat["list_cost_inr"] += call.list_cost_inr
+                if not correct:
+                    stat["wrong"].append(
+                        {"i": i, "expected": ex["label"], "got": predicted, "confidence": conf}
+                    )
+    finally:
+        if model_key:
+            gw.config.tiers[tier].failover, gw.config.tiers[tier].primary = chain_backup
+    results = []
+    for key, s in per_model.items():
+        lat = sorted(s["latencies"])
+        p95 = lat[min(len(lat) - 1, int(round(0.95 * (len(lat) - 1))))] if lat else None
+        row = {
+            "task": task,
+            "model_key": key,
+            "provider": s["provider"],
+            "n": s["n"],
+            "correct": s["correct"],
+            "accuracy": round(s["correct"] / s["n"], 4) if s["n"] else None,
+            "mean_latency_ms": int(statistics.mean(lat)) if lat else None,
+            "p95_latency_ms": p95,
+            "cost_inr": round(s["cost_inr"], 6),
+            "list_cost_inr": round(s["list_cost_inr"], 6),
+            "wrong": s["wrong"][:20],
+        }
+        with _system_conn() as conn:
+            conn.execute(
+                """insert into eval_run(hardware_profile, tier, model_key, provider, task, n, correct, accuracy,
+                                        mean_latency_ms, p95_latency_ms, cost_inr, list_cost_inr, details)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    gw.profile_key,
+                    tier,
+                    key,
+                    s["provider"],
+                    task,
+                    row["n"],
+                    row["correct"],
+                    row["accuracy"],
+                    row["mean_latency_ms"],
+                    row["p95_latency_ms"],
+                    row["cost_inr"],
+                    row["list_cost_inr"],
+                    __import__("psycopg").types.json.Jsonb(
+                        {"wrong": row["wrong"], "run_id": run_id}
+                    ),
+                ),
+            )
+        results.append(row)
+    return {
+        "task": task,
+        "run_id": run_id,
+        "examples": len(examples),
+        "results": results,
+        "failures": failures,
+    }
+
+
+def _write_eval_accuracy(profile_key: str, values: dict[str, float | None]) -> None:
+    from peopleos.kernel.models.config import PROFILES_PATH, clear_config_caches
+
+    lines = PROFILES_PATH.read_text(encoding="utf-8").splitlines(keepends=True)
+    in_block = False
+    out: list[str] = []
+    for line in lines:
+        head = re.match(r"^  ([A-Za-z0-9_]+):\s*$", line)
+        if head:
+            in_block = head.group(1) == profile_key
+        m = re.match(r"^(\s+eval_accuracy:\s*)\{([^}]*)\}(.*)$", line)
+        if in_block and m:
+            current = yaml.safe_load("{" + m.group(2) + "}") or {}
+            current.update(values)
+            body = ", ".join(f"{k}: {'null' if v is None else v}" for k, v in current.items())
+            line = f"{m.group(1)}{{ {body} }}{m.group(3)}\n"
+        out.append(line)
+    PROFILES_PATH.write_text("".join(out), encoding="utf-8")
+    clear_config_caches()
+
+
+@models_app.command("eval")
+def eval_command(
+    task: str | None = typer.Option(
+        None, "--task", help="only this task (file name stem or task id)"
+    ),
+    tier: str = typer.Option("T1", "--tier"),
+    model: str | None = typer.Option(
+        None, "--model", help="force one model key instead of the tier chain"
+    ),
+    limit: int = typer.Option(0, "--limit", help="only the first N examples per set"),
+    write: bool = typer.Option(
+        False, "--write", help="copy accuracy into config/hardware_profiles.yaml"
+    ),
+    profile: str | None = typer.Option(None, "--profile"),
+) -> None:
+    """Run the labelled synthetic eval sets (config/eval) through the gateway; records calibration."""
+    gw = _gateway(profile)
+    sets = [
+        s for s in load_eval_sets() if not task or task in (s.get("task"), Path(s["path"]).stem)
+    ]
+    if not sets:
+        console.print("[red]no eval set matched[/red]")
+        raise typer.Exit(1)
+    accuracy: dict[str, float | None] = {}
+    for s in sets:
+        console.print(
+            f"running {s['task']} ({min(limit, len(s.get('examples', []))) if limit else len(s.get('examples', []))} examples) ..."
+        )
+        out = run_eval(gw, s, tier=tier, limit=limit, model_key=model)
+        t = Table(title=f"eval {out['task']} (run {out['run_id']})")
+        for col in (
+            "model",
+            "n",
+            "correct",
+            "accuracy",
+            "mean ms",
+            "p95 ms",
+            "INR paid",
+            "INR list",
+        ):
+            t.add_column(col)
+        for r in out["results"]:
+            t.add_row(
+                r["model_key"],
+                str(r["n"]),
+                str(r["correct"]),
+                f"{r['accuracy']:.2%}" if r["accuracy"] is not None else "-",
+                str(r["mean_latency_ms"]),
+                str(r["p95_latency_ms"]),
+                f"{r['cost_inr']:.5f}",
+                f"{r['list_cost_inr']:.5f}",
+            )
+        console.print(t)
+        for f in out["failures"][:5]:
+            console.print(f"[yellow]{f}[/yellow]")
+        if out["results"]:
+            primary = out["results"][0]
+            accuracy[out["task"]] = primary["accuracy"]
+            for w in primary["wrong"][:5]:
+                console.print(
+                    f"  wrong #{w['i']}: expected {w['expected']}, got {w['got']!r} at confidence {w['confidence']:.2f}"
+                )
+    if write and accuracy:
+        _write_eval_accuracy(gw.profile_key, accuracy)
+        console.print(f"eval_accuracy written for profile {gw.profile_key}: {accuracy}")
+
+
+# ------------------------------------------------------------------------------------- payloads
+@models_app.command("payloads")
+def payloads(
+    run_id: str | None = typer.Option(None, "--run"),
+    limit: int = typer.Option(20, "--limit"),
+    show: int | None = typer.Option(None, "--id", help="print one payload in full"),
+) -> None:
+    """ "What did the model see": the exact masked payload per call, with hosting and cost."""
+    with _system_conn() as conn:
+        if show is not None:
+            row = conn.execute("select * from model_payload_log where id = %s", (show,)).fetchone()
+            if not row:
+                console.print("[red]no such payload[/red]")
+                raise typer.Exit(1)
+            console.print(
+                f"[bold]payload {row['id']}[/bold] {row['ts']:%Y-%m-%d %H:%M:%S} run={row['run_id']} agent={row['agent_id']} purpose={row['purpose']}"
+            )
+            console.print(
+                f"model: {row['provider']}/{row['model']} tier {row['tier']} hosted in {row['hosting_region']} ({row['hosting_location']})"
+            )
+            console.print(f"fields sent: {row['fields_sent']}")
+            console.print(f"fields dropped: {row['fields_dropped']}")
+            console.print(f"masked entities: {row['masked_entities']}")
+            console.print("[bold]exactly what the model saw:[/bold]")
+            console.print(row["masked_payload"], markup=False, highlight=False)
+            console.print("[bold]response summary:[/bold]")
+            console.print(row["response_summary"], markup=False, highlight=False)
+            return
+        rows = conn.execute(
+            """select id, ts, run_id, agent_id, tier, provider, model, hosting_region, purpose, tokens_in, tokens_out, cost_inr,
+                      jsonb_array_length(fields_dropped) as dropped
+                 from model_payload_log where (%s::text is null or run_id = %s) order by id desc limit %s""",
+            (run_id, run_id, limit),
+        ).fetchall()
+    t = Table(title="model payload log (newest first)")
+    for col in (
+        "id",
+        "time",
+        "run",
+        "agent",
+        "tier",
+        "model",
+        "where",
+        "purpose",
+        "tok in/out",
+        "dropped",
+        "INR",
+    ):
+        t.add_column(col)
+    for r in rows:
+        t.add_row(
+            str(r["id"]),
+            f"{r['ts']:%m-%d %H:%M}",
+            (r["run_id"] or "")[:14],
+            (r["agent_id"] or "")[:18],
+            r["tier"] or "",
+            r["model"],
+            r["hosting_region"] or "",
+            (r["purpose"] or "")[:24],
+            f"{r['tokens_in']}/{r['tokens_out']}",
+            str(r["dropped"]),
+            f"{float(r['cost_inr'] or 0):.5f}",
+        )
+    console.print(t)
+    console.print("`peopleos models payloads --id N` prints one payload in full.")
+
+
+# ---------------------------------------------------------------------------------------- costs
+@models_app.command("costs")
+def costs(since_days: int = typer.Option(7, "--since-days")) -> None:
+    """Measured spend: totals, by model, and INR per completed workflow run."""
+    from peopleos.kernel.models.cost import CostMeter
+
+    gw = _gateway()
+    with _system_conn() as conn:
+        s = CostMeter.summary(conn, since_days)
+        today = CostMeter.hosted_list_cost_today(conn)
+    tot = s["totals"]
+    console.print(
+        f"last {since_days} days: {tot['calls']} calls ({tot['errors']} errors, {tot['retries']} retries), "
+        f"{tot['tokens_in']} in / {tot['tokens_out']} out tokens, paid {tot['cost_inr']:.4f} INR, "
+        f"list {tot['list_cost_inr']:.4f} INR, free-tier credits {tot['credits_used_usd']:.5f} USD, "
+        f"local compute {tot['compute_seconds']:.1f} s"
+    )
+    console.print(
+        f"hosted today (list): {today:.4f} INR of the {gw.config.budgets.daily_hosted_budget_inr:.2f} INR daily budget"
+    )
+    t = Table(title="by model")
+    for col in (
+        "provider",
+        "model",
+        "tier",
+        "where",
+        "calls",
+        "errors",
+        "tok in/out",
+        "INR paid",
+        "INR list",
+        "avg ms",
+    ):
+        t.add_column(col)
+    for r in s["by_model"]:
+        t.add_row(
+            r["provider"],
+            r["model"],
+            r["tier"] or "",
+            r["hosting_region"] or "",
+            str(r["calls"]),
+            str(r["errors"]),
+            f"{r['tokens_in']}/{r['tokens_out']}",
+            f"{r['cost_inr']:.4f}",
+            f"{r['list_cost_inr']:.4f}",
+            f"{r['avg_latency_ms']:.0f}",
+        )
+    console.print(t)
+    t2 = Table(title="per workflow (measured on real runs)")
+    for col in ("workflow", "runs", "completed", "INR per completed run", "INR total", "INR list"):
+        t2.add_column(col)
+    for r in s["per_workflow"]:
+        t2.add_row(
+            r["workflow_id"],
+            str(r["runs"]),
+            str(r["completed"]),
+            f"{r['avg_cost_inr']:.4f}",
+            f"{r['total_cost_inr']:.4f}",
+            f"{r['list_cost_inr']:.4f}",
+        )
+    console.print(t2)
+
+
+@models_app.command("calibration")
+def calibration(model: str = typer.Argument(...), task: str = typer.Argument(...)) -> None:
+    """Show the measured calibration curve for a model and task."""
+    gw = _gateway()
+    with _system_conn() as conn:
+        curve = gw.calibrator.curve(conn, model, task)
+    console.print(
+        f"{model} / {task}: {curve['samples']} samples, calibrated={curve['calibrated']}, ECE={curve['expected_calibration_error']}"
+    )
+    t = Table()
+    for col in ("confidence bin", "n", "measured accuracy"):
+        t.add_column(col)
+    for b in curve["bins"]:
+        t.add_row(
+            f"{b['lo']:.1f}-{b['hi']:.1f}",
+            str(b["n"]),
+            "-" if b["accuracy"] is None else f"{b['accuracy']:.2f}",
+        )
+    console.print(t)
+
+
+@models_app.command("rules-only")
+def rules_only(
+    state: str = typer.Argument("status", help="on | off | status"),
+    reason: str = typer.Option("", "--reason"),
+) -> None:
+    """Rules-only mode: no model is called; every agent step goes to a human. Audited."""
+    gw = _gateway()
+    with _system_conn() as conn:
+        if state in ("on", "off"):
+            gw.set_rules_only(conn, state == "on", by="cli", reason=reason)
+        elif state != "status":
+            console.print("[red]use on, off or status[/red]")
+            raise typer.Exit(2)
+        current = gw.rules_only(conn)
+    console.print(
+        f"rules-only mode is [bold]{'ON' if current else 'off'}[/bold]"
+        + (" (forced by MODELS_RULES_ONLY in .env)" if gw.settings.models_rules_only else "")
+    )
+
+
+def register(app: typer.Typer) -> None:
+    app.add_typer(models_app, name="models")

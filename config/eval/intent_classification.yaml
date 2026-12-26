@@ -1,0 +1,53 @@
+# Labelled synthetic helpdesk messages for the Leave/Helpdesk pack's intent classifier.
+# Used by `peopleos models eval` to MEASURE accuracy and build the calibration curve.
+# Everything here is invented; a few messages deliberately contain identifiers so the eval
+# also proves they are masked before the model sees them (the payload log shows [PHONE_IN] etc).
+task: intent
+description: Classify an employee helpdesk message into one intent.
+instruction: |
+  You classify messages that employees send to the HR helpdesk of an Indian company.
+  Pick exactly one label. "policy_question" is for questions about rules that are not about
+  leave; "other" is for anything that fits no label.
+labels: [leave_balance, leave_policy, payslip, reimbursement, it_access, asset, pf_query,
+         tax_declaration, onboarding_docs, exit_fnf, policy_question, other]
+examples:
+  - { input: "How many earned leave days do I have left this year?", label: leave_balance }
+  - { input: "Can you tell me my current casual leave balance?", label: leave_balance }
+  - { input: "My leave balance in the portal shows 3 days but I think it should be 5.", label: leave_balance }
+  - { input: "Do sick leaves carry forward to next year?", label: leave_policy }
+  - { input: "What is the maximum number of earned leaves I can encash?", label: leave_policy }
+  - { input: "Is there paternity leave and how many days?", label: leave_policy }
+  - { input: "Can I take half-day casual leave?", label: leave_policy }
+  - { input: "My payslip for November is missing from the portal.", label: payslip }
+  - { input: "Why is the HRA on my payslip different this month?", label: payslip }
+  - { input: "I need my last three payslips for a home loan application.", label: payslip }
+  - { input: "Payslip shows a deduction called 'recovery' that I do not understand.", label: payslip }
+  - { input: "I submitted a travel claim of Rs 4,250 two weeks ago and it is still pending.", label: reimbursement }
+  - { input: "How do I claim internet reimbursement for working from home?", label: reimbursement }
+  - { input: "My medical bill reimbursement got rejected, what should I do?", label: reimbursement }
+  - { input: "I cannot log in to the VPN since this morning.", label: it_access }
+  - { input: "Please give me access to the sales dashboard in the BI tool.", label: it_access }
+  - { input: "My email password expired and the reset link does not work.", label: it_access }
+  - { input: "The laptop issued to me has a broken keyboard, can I get a replacement?", label: asset }
+  - { input: "I still have not received my access card after joining last week.", label: asset }
+  - { input: "Can I get an extra monitor for my desk?", label: asset }
+  - { input: "How do I check my PF balance and is my UAN linked?", label: pf_query }
+  - { input: "Can I withdraw PF for a medical emergency while still employed?", label: pf_query }
+  - { input: "Where do I upload my rent receipts for the tax declaration?", label: tax_declaration }
+  - { input: "What is the last date to submit investment proofs for this financial year?", label: tax_declaration }
+  - { input: "Should I choose the old or new tax regime in the declaration form?", label: tax_declaration }
+  - { input: "I joined on Monday, which documents do I still need to submit?", label: onboarding_docs }
+  - { input: "The onboarding portal says my address proof is rejected, what is acceptable?", label: onboarding_docs }
+  - { input: "I resigned last month; when will my full and final settlement be paid?", label: exit_fnf }
+  - { input: "How is gratuity calculated in my final settlement?", label: exit_fnf }
+  - { input: "Will my unused earned leave be paid out when I leave?", label: exit_fnf }
+  - { input: "What is the dress code policy for client visits?", label: policy_question }
+  - { input: "Am I allowed to do freelance work on weekends?", label: policy_question }
+  - { input: "What is the notice period for my band?", label: policy_question }
+  - { input: "Happy Diwali to the HR team!", label: other }
+  - { input: "Can you forward this to the facilities team, the AC in bay 4 is not working.", label: other }
+  - { input: "Please update my phone number to 9876543210 in the records.", label: other }
+  - { input: "My PAN ABCDE1234F is wrong in the tax declaration form, how do I fix it?", label: tax_declaration }
+  - { input: "I was paid Rs 52,300 but my payslip says something else.", label: payslip }
+  - { input: "Leave request for 12 March rejected without reason, what do I do?", label: leave_policy }
+  - { input: "Need a bonafide letter for my visa application.", label: other }

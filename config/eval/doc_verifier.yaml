@@ -1,0 +1,39 @@
+# Labelled synthetic cases for the onboarding document verifier agent.
+# Design note: the model never sees names or ID numbers. Code compares the name on the document
+# with the name on the offer (token overlap, initials, order) and reads the document type from
+# keywords; the model only judges the *features* and decides whether a human must look.
+task: doc_verifier
+description: Decide whether an onboarding document can be accepted automatically.
+instruction: |
+  You review feature summaries of identity and address documents submitted by new joiners.
+  The fields describe how well the name on the document matches the offer letter (computed by
+  code), whether the detected document type matches what was claimed, and the scan quality.
+  Labels: "accept" when the type matches, the name clearly matches and the scan is readable;
+  "reject" when the document is clearly a different type or clearly a different person;
+  "needs_human" when the evidence is mixed, partial or unreadable.
+labels: [accept, reject, needs_human]
+examples:
+  - { input: { claimed_type: pan_card, detected_type: pan_card, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true }, label: accept }
+  - { input: { claimed_type: aadhaar, detected_type: aadhaar, type_keywords_found: 4, name_similarity: 0.95, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true }, label: accept }
+  - { input: { claimed_type: passport, detected_type: passport, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 3, name_tokens_total: 3, initials_match: true, scan_quality: clear, dob_matches_offer: true }, label: accept }
+  - { input: { claimed_type: address_proof, detected_type: electricity_bill, type_keywords_found: 2, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: null }, label: accept }
+  - { input: { claimed_type: pan_card, detected_type: pan_card, type_keywords_found: 3, name_similarity: 0.9, name_token_overlap: 2, name_tokens_total: 3, initials_match: true, scan_quality: clear, dob_matches_offer: true, note: "middle name present only on offer" }, label: accept }
+  - { input: { claimed_type: degree_certificate, detected_type: degree_certificate, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: null }, label: accept }
+  - { input: { claimed_type: pan_card, detected_type: driving_licence, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true }, label: reject }
+  - { input: { claimed_type: aadhaar, detected_type: aadhaar, type_keywords_found: 4, name_similarity: 0.1, name_token_overlap: 0, name_tokens_total: 2, initials_match: false, scan_quality: clear, dob_matches_offer: false }, label: reject }
+  - { input: { claimed_type: passport, detected_type: passport, type_keywords_found: 3, name_similarity: 0.2, name_token_overlap: 0, name_tokens_total: 3, initials_match: false, scan_quality: clear, dob_matches_offer: false }, label: reject }
+  - { input: { claimed_type: pan_card, detected_type: unknown, type_keywords_found: 0, name_similarity: 0.0, name_token_overlap: 0, name_tokens_total: 2, initials_match: false, scan_quality: clear, dob_matches_offer: null, note: "looks like a restaurant bill" }, label: reject }
+  - { input: { claimed_type: address_proof, detected_type: pan_card, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true }, label: reject }
+  - { input: { claimed_type: degree_certificate, detected_type: marksheet, type_keywords_found: 2, name_similarity: 0.0, name_token_overlap: 0, name_tokens_total: 2, initials_match: false, scan_quality: clear, dob_matches_offer: null }, label: reject }
+  - { input: { claimed_type: pan_card, detected_type: pan_card, type_keywords_found: 3, name_similarity: 0.6, name_token_overlap: 1, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true, note: "surname spelled differently" }, label: needs_human }
+  - { input: { claimed_type: aadhaar, detected_type: aadhaar, type_keywords_found: 4, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: blurry, dob_matches_offer: null }, label: needs_human }
+  - { input: { claimed_type: passport, detected_type: passport, type_keywords_found: 1, name_similarity: 0.8, name_token_overlap: 2, name_tokens_total: 3, initials_match: true, scan_quality: partial, dob_matches_offer: null, note: "second page missing" }, label: needs_human }
+  - { input: { claimed_type: address_proof, detected_type: rent_agreement, type_keywords_found: 2, name_similarity: 0.5, name_token_overlap: 1, name_tokens_total: 2, initials_match: false, scan_quality: clear, dob_matches_offer: null, note: "name may be of a family member" }, label: needs_human }
+  - { input: { claimed_type: pan_card, detected_type: pan_card, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: false }, label: needs_human }
+  - { input: { claimed_type: degree_certificate, detected_type: unknown, type_keywords_found: 0, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: unreadable, dob_matches_offer: null }, label: needs_human }
+  - { input: { claimed_type: aadhaar, detected_type: aadhaar, type_keywords_found: 2, name_similarity: 0.7, name_token_overlap: 2, name_tokens_total: 3, initials_match: true, scan_quality: blurry, dob_matches_offer: true }, label: needs_human }
+  - { input: { claimed_type: passport, detected_type: passport, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true, note: "expiry date in the past" }, label: needs_human }
+  - { input: { claimed_type: pan_card, detected_type: pan_card, type_keywords_found: 3, name_similarity: 0.95, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true }, label: accept }
+  - { input: { claimed_type: aadhaar, detected_type: voter_id, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: true }, label: reject }
+  - { input: { claimed_type: address_proof, detected_type: bank_statement, type_keywords_found: 3, name_similarity: 1.0, name_token_overlap: 2, name_tokens_total: 2, initials_match: true, scan_quality: clear, dob_matches_offer: null, note: "statement older than 3 months" }, label: needs_human }
+  - { input: { claimed_type: degree_certificate, detected_type: degree_certificate, type_keywords_found: 3, name_similarity: 0.3, name_token_overlap: 1, name_tokens_total: 3, initials_match: false, scan_quality: clear, dob_matches_offer: null }, label: reject }
