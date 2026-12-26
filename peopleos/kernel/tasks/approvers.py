@@ -1,8 +1,9 @@
 """Resolve approver roles to named people using the org chart.
 
 `reporting_manager` and `hr_bp` come from the subject's employment and org-unit rows;
-`hiring_manager` from the requisition; `policy_owner` from the company's policy-owner map; every
-other role name from the company's role holders. Requester, subject and approver are always
+`hiring_manager` and `recruiter` from the requisition (named in the task context, in the step's
+inputs or evidence, or found through a candidate subject); `policy_owner` from the company's
+policy-owner map; every other role name from the company's role holders. Requester, subject and approver are always
 distinct: when a role resolves to a conflicting person the resolver walks up to that person's
 manager, then to the configured escalation role, and finally to the Head of HR.
 """
@@ -36,6 +37,14 @@ class Approver:
             "name": self.name,
             "emp_id": self.emp_id,
         }
+
+
+def _context_value(context: dict[str, Any], key: str) -> str | None:
+    """A value from the task context: the top level first, then the step's inputs and evidence."""
+    for bag in (context, context.get("inputs"), context.get("evidence")):
+        if isinstance(bag, dict) and bag.get(key):
+            return str(bag[key])
+    return None
 
 
 class ApproverResolver:
@@ -81,6 +90,24 @@ class ApproverResolver:
             return None
         return self._person(conn, emp["manager_emp_id"])
 
+    def _requisition(
+        self, conn: psycopg.Connection[Any], context: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """The requisition a task is about: named in the context (top level, step inputs or
+        evidence) or reached through a candidate subject."""
+        req_id = _context_value(context, "requisition_id") or _context_value(context, "req_id")
+        if not req_id and context.get("subject_type") == "candidate" and context.get("subject_id"):
+            row = conn.execute(
+                "select req_id from candidate where cand_id = %s", (str(context["subject_id"]),)
+            ).fetchone()
+            req_id = row["req_id"] if row else None
+        if not req_id:
+            return None
+        return conn.execute(
+            "select req_id, hiring_manager_emp_id, recruiter_emp_id from requisition where req_id = %s",
+            (req_id,),
+        ).fetchone()
+
     def hr_bp_for(self, conn: psycopg.Connection[Any], emp_id: str) -> Approver | None:
         emp = self._employment(conn, emp_id)
         unit_id = emp["org_unit_id"] if emp else None
@@ -116,14 +143,14 @@ class ApproverResolver:
                 if subject_emp_id
                 else self._by_email(conn, self.company.role_holder("hr_bp", department))
             )
-        if role == "hiring_manager":
-            emp_id = context.get("hiring_manager_emp_id")
-            if not emp_id and context.get("requisition_id"):
-                row = conn.execute(
-                    "select hiring_manager_emp_id from requisition where req_id = %s",
-                    (context["requisition_id"],),
-                ).fetchone()
-                emp_id = row["hiring_manager_emp_id"] if row else None
+        if role in ("hiring_manager", "recruiter"):
+            column = f"{role}_emp_id"
+            emp_id = _context_value(context, column)
+            if not emp_id:
+                req = self._requisition(conn, context)
+                emp_id = req[column] if req else None
+            if not emp_id and role == "recruiter":
+                return self._by_email(conn, self.company.role_holder("recruiter", department))
             return self._person(conn, emp_id)
         if role == "policy_owner":
             domain = str(
@@ -151,8 +178,13 @@ class ApproverResolver:
         requester_user_id: str = "",
         context: dict[str, Any] | None = None,
         escalate_to: str = "hr_head",
+        subject_type: str = "",
+        subject_id: str = "",
     ) -> list[Approver]:
-        context = context or {}
+        context = dict(context or {})
+        if subject_type and subject_id:
+            context.setdefault("subject_type", subject_type)
+            context.setdefault("subject_id", subject_id)
         department = None
         if subject_emp_id:
             emp = self._employment(conn, subject_emp_id)

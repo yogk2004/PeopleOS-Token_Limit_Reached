@@ -104,6 +104,8 @@ class HumanTaskService:
                 requester_user_id=requester_user_id,
                 context=context,
                 escalate_to=str(sla.get("escalate_to", "hr_head")),
+                subject_type=subject_type,
+                subject_id=subject_id,
             )
         if not approvers:
             raise TaskError("a task needs at least one approver")

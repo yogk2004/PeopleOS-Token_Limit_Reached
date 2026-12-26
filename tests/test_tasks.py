@@ -41,6 +41,41 @@ def test_resolver_uses_org_chart(kernel, sysconn, people):
     assert sales[0].user_id == people["farhan.ali"].user_id, "sales has its own HR business partner"
 
 
+def test_resolver_finds_hiring_roles_from_the_requisition(kernel, sysconn, people):
+    r = ApproverResolver(kernel.company)
+    req = sysconn.execute(
+        "select req_id, hiring_manager_emp_id, recruiter_emp_id from requisition where req_id = 'REQ-2026-001'"
+    ).fetchone()
+    cand = sysconn.execute(
+        "select cand_id from candidate where req_id = %s order by cand_id limit 1", (req["req_id"],)
+    ).fetchone()
+    # the requisition named in a step's inputs (how the engine passes a human task's context)
+    chain = r.resolve(
+        sysconn,
+        ["hiring_manager", "recruiter"],
+        context={"inputs": {"requisition_id": req["req_id"]}},
+    )
+    assert [a.emp_id for a in chain] == [req["hiring_manager_emp_id"], req["recruiter_emp_id"]]
+    # or reached through the candidate the task is about
+    by_subject = r.resolve(
+        sysconn, ["recruiter"], subject_type="candidate", subject_id=cand["cand_id"]
+    )
+    assert by_subject[0].emp_id == req["recruiter_emp_id"]
+    # the recruiter who asked never approves their own request: the chain moves on
+    tara = people["tara.bose"]
+    moved = r.resolve(
+        sysconn,
+        ["recruiter"],
+        requester_user_id=tara.user_id,
+        subject_type="candidate",
+        subject_id=cand["cand_id"],
+    )
+    assert moved[0].user_id != tara.user_id
+    # without any requisition the role falls back to the escalation path, never to nobody
+    fallback = r.resolve(sysconn, ["hiring_manager"], context={})
+    assert fallback[0].user_id == people["kavya.iyer"].user_id
+
+
 def test_resolver_keeps_requester_subject_and_approver_distinct(kernel, sysconn, people):
     r = ApproverResolver(kernel.company)
     meera, suresh = people["meera.rao"], people["suresh.iyengar"]
