@@ -252,3 +252,40 @@ export const fmtDate = (iso: string | null | undefined): string => (iso ? new Da
 export const fmtInr = (n: number | null | undefined): string => (n === null || n === undefined ? "–" : `₹${Number(n).toFixed(4)}`);
 export const todayIso = (): string => new Date().toISOString().slice(0, 10);
 export const plusDaysIso = (days: number): string => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+// ---- people and governance (Phase 6) -------------------------------------------------------
+export interface PersonRow {
+  emp_id: string; person_id: string; first_name: string; last_name: string; name_token: string; email: string; city: string | null;
+  title: string | null; level_key: string | null; band_key: string | null; job_family: string | null; org_unit_id: string | null; org_unit: string | null;
+  manager_emp_id: string | null; manager_name: string | null; status: string; join_date: string | null; employment_type: string;
+}
+export interface PeopleList { rows: PersonRow[]; limited_to: number; truncated: boolean; bulk_alert: boolean; scope: "all" | "own_and_reports" }
+export interface SensitiveField { field: string; present: boolean; shown: "hidden" | "masked"; last4: string | null; reveal_roles: string[]; reveal_steps: string[]; can_reveal: boolean }
+export interface PersonProfile extends PersonRow {
+  sensitive: SensitiveField[];
+  access: { rule: string; p3: "last4" | "masked" | "hidden"; roles: string[] };
+  leave_balances?: Record<string, number>;
+  assets?: Array<{ asset_id: string; kind: string; model: string | null; status: string; allocated_at: string | null }>;
+  lifecycle: { visible_to?: string[]; fields_hidden?: string[]; note?: string; self?: string };
+}
+export const P3_LABELS: Record<string, string> = {
+  "person.phone": "Phone", "person.aadhaar": "Aadhaar", "person.pan": "PAN", "person.bank_account": "Bank account",
+  "person.uan": "UAN (PF)", "person.address": "Address", "person.dob": "Date of birth", "employment.monthly_gross_inr": "Monthly gross salary",
+};
+export interface LifecycleState { state: string; title: string; what_happens: string; agents_do: string; humans_decide: string; packs: string[]; visible_to: string[]; fields_hidden: string[]; note: string; count: number | null }
+export interface RoleSpec { description: string; inherits: string[]; scopes: Record<string, boolean>; actions: string[]; never: string[]; data: Record<string, string[]> }
+export interface ReservedEntry { id: string; title: string; actions: string[]; floor: boolean; chain: string[]; mode: string; by_policy_owner: boolean; evidence_required: string[]; sla: Record<string, unknown>; step_up_auth: boolean; model_blind: boolean }
+export interface Governance {
+  data_classes: Record<string, { name: string; examples: string[]; to_model: string }>;
+  fields: Record<string, { class: string; encrypted?: boolean; last4?: boolean; model_blind?: boolean; untrusted?: boolean; purpose?: string }>;
+  roles: Record<string, RoleSpec>;
+  reveal_rules: Record<string, { roles: string[]; at_steps: string[] }>;
+  bulk_read: { default_row_limit: number; alert_threshold_rows_per_minute: number };
+  lifecycle: LifecycleState[];
+  reserved: { version: number; entries: ReservedEntry[] };
+  you: { roles: string[]; scopes: Record<string, boolean>; actions: string[]; never: string[] };
+  policy_versions: string[];
+}
+export const STATUS_TONE: Record<string, "neutral" | "primary" | "accent" | "ok" | "warn" | "danger" | "info"> = {
+  candidate: "neutral", offered: "info", preboarding: "accent", active: "ok", on_notice: "warn", exited: "neutral", archived: "neutral",
+};

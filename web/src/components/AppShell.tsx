@@ -17,8 +17,8 @@ const NAV: NavItem[] = [
   { to: "/exit", label: "Resignation & exit", icon: <DoorOpen size={18} /> },
   { to: "/runs", label: "Runs", icon: <Activity size={18} /> },
   { to: "/dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} />, roles: ["hr_head", "hr_ops", "it_head", "compliance"], soon: true },
-  { to: "/people", label: "People", icon: <Users size={18} />, soon: true },
-  { to: "/visibility", label: "Access & visibility", icon: <ShieldCheck size={18} />, soon: true },
+  { to: "/people", label: "People", icon: <Users size={18} /> },
+  { to: "/access", label: "Access & visibility", icon: <ShieldCheck size={18} /> },
   { to: "/design-system", label: "Design system", icon: <Palette size={18} /> },
 ];
 

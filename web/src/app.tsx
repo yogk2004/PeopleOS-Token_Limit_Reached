@@ -11,6 +11,8 @@ import { InboxPage } from "./pages/Inbox";
 import { LeavePage } from "./pages/Leave";
 import { LoginPage } from "./pages/Login";
 import { OnboardingPage } from "./pages/Onboarding";
+import { PeoplePage } from "./pages/People";
+import { AccessPage } from "./pages/Access";
 import { RunDetailPage } from "./pages/RunDetail";
 import { RunsPage } from "./pages/Runs";
 
@@ -43,7 +45,9 @@ export function App() {
                 <Route path="onboarding" element={<OnboardingPage />} />
                 <Route path="exit" element={<ExitPage />} />
                 <Route path="runs" element={<RunsPage />} />
-                <Route path="runs/:runId" element={<RunDetailPage />} />
+                <Route path="people" element={<PeoplePage />} />
+          <Route path="access" element={<AccessPage />} />
+          <Route path="runs/:runId" element={<RunDetailPage />} />
                 <Route path="design-system" element={<DesignSystemPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
