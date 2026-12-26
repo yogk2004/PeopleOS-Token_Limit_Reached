@@ -234,6 +234,19 @@ def modelled(
     }
 
 
+def modelled_from_config(bench_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Price the pencil estimate at the reference model's list price from config/models.yaml."""
+    from peopleos.kernel.models.config import load_models_config
+
+    cfg = load_models_config()
+    ref = (bench_cfg.get("modelled") or {}).get("reference_model")
+    model = cfg.models.get(ref) if ref else None
+    if model is None:
+        return {"reference_model": ref, "note": "reference model not in config/models.yaml"}
+    price = model.price_usd_per_mtok
+    return modelled(bench_cfg, float(price.input), float(price.output), float(cfg.fx_inr_per_usd))
+
+
 def to_jsonable(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {str(k): to_jsonable(v) for k, v in obj.items()}

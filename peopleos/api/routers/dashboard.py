@@ -10,7 +10,14 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 
 from peopleos.api.deps import human, kernel, tx
-from peopleos.benchmark.metrics import FAMILIES, family_metrics, projection, to_jsonable
+from peopleos.benchmark.harness import load_config
+from peopleos.benchmark.metrics import (
+    FAMILIES,
+    family_metrics,
+    modelled_from_config,
+    projection,
+    to_jsonable,
+)
 from peopleos.kernel.bootstrap import Kernel
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.principal import Principal
@@ -23,7 +30,7 @@ FAMILY_WORKFLOWS = {
     "leave": ("leave.v1",),
     "helpdesk": ("helpdesk.v1",),
 }
-VIEWER_ROLES = ("hr_ops", "hr_head", "compliance", "it_head", "finance_controller")
+VIEWER_ROLES = ("hr_ops", "hr_head", "compliance", "it_owner", "finance_owner")
 
 
 def _allowed(k: Kernel, conn: psycopg.Connection[Any], p: Principal, purpose: str) -> None:
@@ -261,6 +268,7 @@ def summary(
             "modelled": res.get("modelled"),
             "started_at": res.get("started_at"),
         }
+    bench_cfg = _benchmark_config()
     return to_jsonable(
         {
             "window_days": days,
@@ -276,21 +284,20 @@ def summary(
             "compliance": compliance,
             "safe_failure": safe_failure,
             "benchmark_latest": bench,
-            "projection_inputs": _projection_inputs(),
+            "projection": projection({"families": families}, bench_cfg),
+            "modelled": modelled_from_config(bench_cfg),
+            "projection_inputs": dict(bench_cfg.get("projection", {})),
             "hardware_profile": k.gateway.profile_key if k.gateway else k.settings.hardware_profile,
             "measured": True,
         }
     )
 
 
-def _projection_inputs() -> dict[str, Any]:
-    from peopleos.benchmark.harness import load_config
-
+def _benchmark_config() -> dict[str, Any]:
     try:
-        cfg = load_config()
+        return load_config()
     except OSError:
         return {}
-    return dict(cfg.get("projection", {}))
 
 
 @router.get("/dashboard/benchmarks")
