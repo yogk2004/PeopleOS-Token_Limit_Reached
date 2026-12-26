@@ -85,7 +85,9 @@ def file_complaint(k: Kernel, p: Principal, text: str, route_type: str, channel:
     return complaint_id
 
 
-def ask_question(k: Kernel, p: Principal, question: str, channel: str) -> dict[str, Any]:
+def ask_question(
+    k: Kernel, p: Principal, question: str, channel: str, record_message: bool = True
+) -> dict[str, Any]:
     """Shared by the web API and the chat concierge: screen, then cache/retrieve/answer."""
     if not p.emp_id:
         raise HTTPException(400, "no employee record on this account")
@@ -109,10 +111,11 @@ def ask_question(k: Kernel, p: Principal, question: str, channel: str) -> dict[s
         if not d.allowed:
             raise HTTPException(403, d.reason)
     with k.db.tx(ctx=DbContext.system()) as conn:
-        conn.execute(
-            "insert into chat_message(user_id, channel, direction, text, payload) values (%s, %s, 'in', %s, %s)",
-            (p.user_id, channel, masked, '{"kind": "question"}'),
-        )
+        if record_message:
+            conn.execute(
+                "insert into chat_message(user_id, channel, direction, text, payload) values (%s, %s, 'in', %s, %s)",
+                (p.user_id, channel, masked, '{"kind": "question"}'),
+            )
         runs = k.engine.ingest_event(
             conn,
             "helpdesk.question",

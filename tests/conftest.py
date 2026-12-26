@@ -212,6 +212,23 @@ def _routing_fake_class():
                         "confidence": 0.9,
                         "reasoning": "scripted",
                     }
+            elif "utterance" in payload:
+                u = str(payload.get("utterance", "")).lower()
+                if "chutti" in u or "leave" in u or "off" in u:
+                    self.default = {
+                        "intent": "leave_request",
+                        "slots": {"leave_type": "CL", "from_date": None, "to_date": None},
+                        "confidence": 0.9,
+                        "reasoning": "scripted",
+                    }
+                elif u.rstrip().endswith("?"):
+                    self.default = {
+                        "intent": "policy_question",
+                        "confidence": 0.85,
+                        "reasoning": "scripted",
+                    }
+                else:
+                    self.default = {"intent": "other", "confidence": 0.3, "reasoning": "scripted"}
             elif "answers" in payload:
                 self.default = {
                     "sentiment": "neutral",

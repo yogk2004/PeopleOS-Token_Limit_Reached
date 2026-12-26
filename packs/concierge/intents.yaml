@@ -1,0 +1,73 @@
+# Phrases for embedding nearest-intent (local bge-small, cost ~0). Any pack may ship its own
+# intents.yaml with `handler: file.py:function`; the concierge loads them all.
+intents:
+  - name: leave.request
+    description: Apply for leave
+    phrases:
+      - I want to take leave
+      - apply for casual leave
+      - can I take 3 days off from Monday
+      - I need sick leave tomorrow
+      - book earned leave next week
+      - I will be on leave on Friday
+      - I am not well, taking the day off
+      - casual leave from 2027-01-05 to 2027-01-06
+      - 2 days earned leave from Monday
+      - sick leave on 5 Jan
+      - chutti chahiye
+      - mujhe leave chahiye kal
+  - name: leave.balance
+    description: Leave balance
+    phrases:
+      - what is my leave balance
+      - how many leaves do I have left
+      - casual leave balance
+      - show my balances
+      - how much earned leave can I still take
+      - kitni leave bachi hai
+  - name: status
+    description: Status of my requests
+    phrases:
+      - what is the status of my request
+      - where is my leave request
+      - track my resignation
+      - any update on my onboarding
+      - show my requests
+      - has my manager approved it yet
+  - name: tasks
+    description: What I need to approve
+    phrases:
+      - what do I need to approve
+      - show my pending approvals
+      - my inbox
+      - tasks assigned to me
+      - anything waiting for me
+  - name: resign
+    description: Start a resignation
+    phrases:
+      - I want to resign
+      - I am putting in my papers
+      - how do I resign
+      - I want to quit
+      - start my resignation
+      - I have another offer and want to leave the company
+  - name: help
+    description: What can you do
+    phrases:
+      - help
+      - what can you do
+      - hi
+      - hello
+      - good morning
+  - name: policy.question
+    description: A question answered from the handbook
+    phrases:
+      - what is the work from home policy
+      - how many days can I carry forward
+      - what is the notice period
+      - how do I claim travel expenses
+      - when is salary credited
+      - what is the probation period
+      - is gratuity paid after five years
+      - what laptop do new joiners get
+      - who do I contact for a payslip

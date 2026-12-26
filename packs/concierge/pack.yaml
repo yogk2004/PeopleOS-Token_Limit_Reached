@@ -1,0 +1,12 @@
+pack: concierge
+version: "1.0.0"
+title: Chat concierge
+description: >
+  One conversation surface for web, Slack and Teams. Every message is screened for complaints in
+  code first, then understood by exact commands, then by embedding nearest-intent over phrases the
+  packs declare, and only when still ambiguous by a small model. Entitlements and dates come from
+  rules and the system of record; writes are confirmed before they happen; a reserved decision is
+  never completed in chat.
+owner_role: hr_ops
+requires_kernel: ">=0.1"
+docs: docs/CHANNELS.md

@@ -54,72 +54,88 @@ def _emit(
         return k.engine.ingest_event(conn, event_type, {"emp_id": emp_id, **payload}, principal=p)
 
 
-@router.post("/leave/request")
-def request_leave(
-    body: LeaveIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+def request_leave_for(
+    k: Kernel,
+    p: Principal,
+    emp_id: str,
+    leave_type: str,
+    from_date: date,
+    to_date: date,
+    reason: str = "",
 ) -> dict[str, Any]:
-    emp_id = body.emp_id or p.emp_id
+    """Validate and emit `leave.requested` (shared by the HTTP route and the chat concierge)."""
     if not emp_id:
         raise HTTPException(400, "no employee record on this account")
     if emp_id != p.emp_id and not p.has_role("hr_ops", "hr_head"):
         raise HTTPException(403, "only the employee or HR operations can request leave")
-    lt = body.leave_type.upper()
+    lt = leave_type.upper()
     if lt not in TYPES:
         raise HTTPException(400, f"leave_type must be one of {TYPES}")
-    if body.to_date < body.from_date:
+    if to_date < from_date:
         raise HTTPException(400, "the leave ends before it starts")
-    if (body.to_date - body.from_date).days > 60:
+    if (to_date - from_date).days > 60:
         raise HTTPException(400, "a single request covers at most 60 days")
-    masked, _ = mask_text(body.reason)
+    masked, _ = mask_text(reason)
     request = {
         "leave_type": lt,
-        "from_date": body.from_date.isoformat(),
-        "to_date": body.to_date.isoformat(),
+        "from_date": from_date.isoformat(),
+        "to_date": to_date.isoformat(),
         "reason": masked,
     }
     runs = _emit(k, p, emp_id, "leave.requested", {"request": request})
     return {"started_runs": runs, "request": request}
 
 
-@router.get("/leave/balance")
-def balance(
-    emp_id: str | None = None,
-    p: Principal = Depends(human),
-    k: Kernel = Depends(kernel),
-    conn: psycopg.Connection[Any] = Depends(tx),
-) -> dict[str, Any]:
-    target = emp_id or p.emp_id
-    d = k.pdp.decide(
-        conn,
-        PolicyRequest(
-            p,
-            action="read:leave_ledger",
-            resource_type="leave_ledger",
-            subject_emp_id=target,
-            purpose="leave balance",
-        ),
-    )
+def balance_for(k: Kernel, p: Principal, emp_id: str) -> dict[str, Any]:
+    """Balances, entitlements and policy for one person, after the policy check."""
+    with k.db.tx(ctx=p.to_db_context()) as conn:
+        d = k.pdp.decide(
+            conn,
+            PolicyRequest(
+                p,
+                action="read:leave_ledger",
+                resource_type="leave_ledger",
+                subject_emp_id=emp_id,
+                purpose="leave balance",
+            ),
+        )
     if not d.allowed:
         raise HTTPException(403, d.reason)
     with k.db.tx(ctx=DbContext.system()) as sconn:
         emp = sconn.execute(
-            "select band_key from employment where emp_id = %s and valid_to is null", (target,)
+            "select band_key from employment where emp_id = %s and valid_to is null", (emp_id,)
         ).fetchone()
         rows = sconn.execute(
             "select leave_type, coalesce(sum(days),0) as balance from leave_ledger where emp_id = %s and status = 'approved' group by leave_type",
-            (target,),
+            (emp_id,),
         ).fetchall()
     if emp is None:
         raise HTTPException(404, "unknown employee")
     policy = k.company.leave_policy(emp["band_key"])
     balances = {r["leave_type"]: float(r["balance"]) for r in rows}
     return {
-        "emp_id": target,
+        "emp_id": emp_id,
         "balances": {t: balances.get(t, 0.0) for t in TYPES},
         "entitlements": {t: policy.get(t) for t in TYPES},
         "policy": {k2: v for k2, v in policy.items() if k2 not in TYPES},
         "holidays": [d.isoformat() for d in sorted(k.company.holiday_dates())],
     }
+
+
+@router.post("/leave/request")
+def request_leave(
+    body: LeaveIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+) -> dict[str, Any]:
+    return request_leave_for(
+        k, p, body.emp_id or p.emp_id, body.leave_type, body.from_date, body.to_date, body.reason
+    )
+
+
+@router.get("/leave/balance")
+def balance(
+    emp_id: str | None = None, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+) -> dict[str, Any]:
+    return balance_for(k, p, emp_id or p.emp_id)
 
 
 @router.get("/leave/requests")

@@ -67,33 +67,53 @@ def _emit(
         return k.engine.ingest_event(conn, event_type, {"emp_id": emp_id, **payload}, principal=p)
 
 
-@router.post("/exit/resign")
-def resign(
-    body: ResignIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+def file_resignation(
+    k: Kernel,
+    p: Principal,
+    emp_id: str,
+    resignation_date: date | None = None,
+    requested_last_working_day: date | None = None,
+    reason_category: str | None = None,
+    note: str = "",
 ) -> dict[str, Any]:
-    emp_id = body.emp_id or p.emp_id
+    """Validate and emit `hr.resignation.submitted` (shared by the route and the chat concierge)."""
     if not emp_id:
         raise HTTPException(400, "no employee record on this account")
     if emp_id != p.emp_id and not p.has_role("hr_ops", "hr_head"):
         raise HTTPException(403, "only the employee or HR operations can file a resignation")
-    if body.reason_category and body.reason_category not in REASONS:
+    if reason_category and reason_category not in REASONS:
         raise HTTPException(400, f"reason_category must be one of {sorted(REASONS)}")
     today = k.engine.clock.now().date()
-    resignation_date = body.resignation_date or today
-    if body.requested_last_working_day and body.requested_last_working_day < resignation_date:
+    resignation_date = resignation_date or today
+    if requested_last_working_day and requested_last_working_day < resignation_date:
         raise HTTPException(400, "the requested last working day is before the resignation date")
-    masked_note, _ = mask_text(body.note)
+    masked_note, _ = mask_text(note)
     request = {
         "resignation_date": resignation_date.isoformat(),
         "requested_last_working_day": (
-            body.requested_last_working_day.isoformat() if body.requested_last_working_day else None
+            requested_last_working_day.isoformat() if requested_last_working_day else None
         ),
-        "reason_category": body.reason_category,
+        "reason_category": reason_category,
         "note": masked_note,
         "filed_by": "self" if emp_id == p.emp_id else "hr",
     }
     runs = _emit(k, p, emp_id, "hr.resignation.submitted", {"request": request})
     return {"started_runs": runs, "request": request}
+
+
+@router.post("/exit/resign")
+def resign(
+    body: ResignIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+) -> dict[str, Any]:
+    return file_resignation(
+        k,
+        p,
+        body.emp_id or p.emp_id,
+        body.resignation_date,
+        body.requested_last_working_day,
+        body.reason_category,
+        body.note,
+    )
 
 
 @router.post("/exit/{emp_id}/interview")
