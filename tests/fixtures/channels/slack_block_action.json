@@ -1,0 +1,11 @@
+{
+  "type": "block_actions",
+  "team": {"id": "T0TBOTEAM", "domain": "tbo-demo"},
+  "user": {"id": "U0RAVI001", "username": "ravi.nair", "name": "ravi.nair", "team_id": "T0TBOTEAM"},
+  "channel": {"id": "D0DMRAVI", "name": "directmessage"},
+  "message": {"ts": "1766800002.000100", "text": "Submit?"},
+  "trigger_id": "123.456.abc",
+  "actions": [
+    {"action_id": "peopleos:confirm", "block_id": "b1", "type": "button", "value": "confirm:ABC123", "action_ts": "1766800003.000100"}
+  ]
+}

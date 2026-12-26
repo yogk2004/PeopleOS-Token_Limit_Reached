@@ -1,0 +1,11 @@
+{
+  "type": "invoke",
+  "name": "adaptiveCard/action",
+  "id": "1766800200000",
+  "serviceUrl": "https://smba.trafficmanager.net/in/",
+  "channelId": "msteams",
+  "from": {"id": "29:1RAVIaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Ravi Nair", "aadObjectId": "7a1d0a9e-4b3e-4d4a-9d0f-ravi00000001"},
+  "conversation": {"conversationType": "personal", "id": "a:1CONVERSATIONRAVI"},
+  "recipient": {"id": "28:0PEOPLEOSBOT", "name": "PeopleOS"},
+  "value": {"action": {"type": "Action.Submit", "data": {"action": "confirm:ABC123"}}}
+}

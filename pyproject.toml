@@ -88,6 +88,7 @@ ignore = ["E501"]
 "peopleos/cli/*" = ["B008"]  # typer idiom: Option/Argument in defaults
 "peopleos/api/**" = ["B008"]  # FastAPI idiom: Depends in defaults
 "packs/**/api.py" = ["B008"]  # pack routers use the same FastAPI idiom
+"peopleos/channels/api.py" = ["B008"]  # channel webhooks too
 
 [tool.mypy]
 python_version = "3.12"

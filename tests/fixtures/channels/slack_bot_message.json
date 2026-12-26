@@ -1,0 +1,12 @@
+{
+  "type": "event_callback",
+  "team_id": "T0TBOTEAM",
+  "event": {
+    "type": "message",
+    "subtype": "bot_message",
+    "bot_id": "B0PEOPLEOS",
+    "channel": "D0DMRAVI",
+    "text": "Your leave balances today:",
+    "ts": "1766800001.000100"
+  }
+}

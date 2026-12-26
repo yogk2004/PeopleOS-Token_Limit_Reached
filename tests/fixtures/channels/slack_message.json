@@ -1,0 +1,17 @@
+{
+  "token": "redacted",
+  "team_id": "T0TBOTEAM",
+  "api_app_id": "A0PEOPLEOS",
+  "type": "event_callback",
+  "event_id": "Ev0AAAAAA1",
+  "event_time": 1766800000,
+  "event": {
+    "type": "message",
+    "channel": "D0DMRAVI",
+    "channel_type": "im",
+    "user": "U0RAVI001",
+    "text": "what is my leave balance?",
+    "ts": "1766800000.000100",
+    "team": "T0TBOTEAM"
+  }
+}

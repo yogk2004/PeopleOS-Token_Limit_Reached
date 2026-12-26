@@ -1,0 +1,15 @@
+{
+  "type": "message",
+  "id": "1766800100000",
+  "timestamp": "2026-12-27T04:15:00.000Z",
+  "localTimezone": "Asia/Kolkata",
+  "serviceUrl": "https://smba.trafficmanager.net/in/",
+  "channelId": "msteams",
+  "from": {"id": "29:1RAVIaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Ravi Nair", "aadObjectId": "7a1d0a9e-4b3e-4d4a-9d0f-ravi00000001"},
+  "conversation": {"conversationType": "personal", "tenantId": "f1b2c3d4-0000-0000-0000-tenant000001", "id": "a:1CONVERSATIONRAVI"},
+  "recipient": {"id": "28:0PEOPLEOSBOT", "name": "PeopleOS"},
+  "textFormat": "plain",
+  "text": "<at>PeopleOS</at> what is my leave balance?",
+  "entities": [{"type": "mention", "text": "<at>PeopleOS</at>", "mentioned": {"id": "28:0PEOPLEOSBOT", "name": "PeopleOS"}}],
+  "channelData": {"tenant": {"id": "f1b2c3d4-0000-0000-0000-tenant000001"}}
+}
