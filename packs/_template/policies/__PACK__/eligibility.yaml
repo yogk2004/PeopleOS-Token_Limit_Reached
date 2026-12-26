@@ -1,0 +1,30 @@
+rule: __PACK__.eligibility
+version: "1.0.0"
+owner: hr_head
+source: "Name the policy document and clause this rule encodes."
+needs_legal_confirmation: false
+description: Who may have it and when a person must look. Edit thresholds in the Policy editor.
+inputs:
+  amount_inr: number
+  months_in_service: integer
+steps:
+  - set: too_new = months_in_service < 6
+  - set: over_limit = amount_inr > 50000
+  - set: decision = "exception" if over_limit else ("manager_review" if (too_new or amount_inr > 10000) else "auto_approve_by_rule")
+  - set: reason = "over the policy limit" if over_limit else ("under six months of service" if too_new else ("above the no-questions amount" if amount_inr > 10000 else "within policy"))
+outputs: [decision, reason, too_new, over_limit]
+flags:
+  - when: over_limit
+    kind: reserved_decision
+    text: "Over the limit is a policy exception: reserved for the policy owner."
+tests:
+  - name: small amount after six months is approved by rule
+    inputs: { amount_inr: 5000, months_in_service: 12 }
+    expect: { decision: auto_approve_by_rule }
+  - name: a new joiner goes to the manager
+    inputs: { amount_inr: 5000, months_in_service: 2 }
+    expect: { decision: manager_review, too_new: true }
+  - name: over the limit is a reserved exception
+    inputs: { amount_inr: 80000, months_in_service: 24 }
+    expect: { decision: exception, over_limit: true }
+    expect_flags: [reserved_decision]

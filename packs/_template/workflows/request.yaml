@@ -1,0 +1,68 @@
+workflow: __PACK__.request.v1
+version: "1.0.0"
+title: __Title__ request
+description: >
+  Rule first, then one skill, then a person only when the rule says so. Replace the steps with
+  the real journey; keep every write behind a skill so the policy decision point sees it.
+trigger:
+  event: __PACK__.requested
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+  inputs: { request: "{{ event.request }}" }
+  acting_as: requester
+budget_inr: 0.50
+tags: [__PACK__]
+steps:
+  - id: facts
+    type: skill
+    title: "1. Load the facts the rule needs"
+    skill: __PACK__.facts
+    params: { request: "{{ inputs.request }}" }
+    save_as: facts
+
+  - id: decide
+    type: rule
+    title: "2. The policy rule decides (editable in the Policy editor)"
+    rule: __PACK__.eligibility
+    inputs:
+      amount_inr: "{{ vars.facts.amount_inr }}"
+      months_in_service: "{{ vars.facts.months_in_service }}"
+
+  - id: manager_review
+    type: human_task
+    title: "3. The manager's one tap when the rule asks for it"
+    when: "{{ steps.decide.decision == 'manager_review' }}"
+    kind: approval
+    assignees: [reporting_manager]
+    evidence:
+      amount_inr: "{{ vars.facts.amount_inr }}"
+      why: "{{ steps.decide.reason }}"
+    on_reject: declined
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: hr_bp }
+
+  - id: exception
+    type: human_task
+    title: "3. Over the policy limit: a reserved exception for the policy owner"
+    when: "{{ steps.decide.decision == 'exception' }}"
+    kind: exception
+    action: __PACK__.exception
+    assignees: [policy_owner]
+    evidence:
+      amount_inr: "{{ vars.facts.amount_inr }}"
+      why: "{{ steps.decide.reason }}"
+    on_reject: declined
+
+  - id: fulfil
+    type: skill
+    title: "4. Do the work (idempotent) and tell the people involved"
+    skill: __PACK__.fulfil
+    params: { request: "{{ inputs.request }}", decision: "{{ steps.decide.decision }}" }
+
+  - id: done
+    type: end
+
+  - id: declined
+    type: skill
+    title: "Declined: tell the requester why"
+    skill: __PACK__.decline
+    params: { request: "{{ inputs.request }}" }

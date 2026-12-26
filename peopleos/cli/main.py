@@ -340,6 +340,7 @@ def _register_optional_groups() -> None:
         "peopleos.cli.channels",
         "peopleos.cli.new",
         "peopleos.cli.packs",
+        "peopleos.cli.connectors",
         "peopleos.cli.docs",
         "peopleos.cli.benchmark",
     ):

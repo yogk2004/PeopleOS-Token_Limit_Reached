@@ -11,9 +11,7 @@ from rich.console import Console
 
 from peopleos.settings import REPO_ROOT
 
-new_app = typer.Typer(
-    help="Scaffold extensions (channels now; packs follow).", no_args_is_help=True
-)
+new_app = typer.Typer(help="Scaffold extensions: packs and channels.", no_args_is_help=True)
 console = Console()
 
 _ADAPTER = '''"""{title} channel adapter (scaffold from `peopleos new channel {name}`).
@@ -142,6 +140,28 @@ def channel(
     console.print(
         "Next: implement verify_signature and deliver, add the channel's secrets to .env.example,\n"
         f"run `uv run pytest tests/test_channel_{name}.py`, and describe the channel in docs/CHANNELS.md."
+    )
+
+
+@new_app.command()
+def pack(
+    name: str = typer.Argument(..., help="short lowercase name, e.g. travel_advance"),
+    title: str | None = typer.Option(None, "--title", help="human name for docs and messages"),
+) -> None:
+    """Create packs/<name>/ from packs/_template (workflow, skills, rule, agent, API, README)
+    and tests/test_pack_<name>.py. The kernel is not touched."""
+    from peopleos.cli.scaffold import ScaffoldError, scaffold_pack
+
+    try:
+        created = scaffold_pack(REPO_ROOT, name, title)
+    except ScaffoldError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+    for p in created:
+        console.print(f"[green]created[/green] {p.relative_to(REPO_ROOT)}")
+    console.print(
+        f"Next: edit the workflow and the rule, run `uv run peopleos pack check {name}`, then\n"
+        f"`uv run pytest tests/test_pack_{name}.py`. Guide: docs/ADD_A_SERVICE_LINE.md"
     )
 
 

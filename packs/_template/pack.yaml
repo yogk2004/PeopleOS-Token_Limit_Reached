@@ -1,0 +1,10 @@
+# Copied by `peopleos new pack <name>`; every __PACK__ and __Title__ is replaced.
+pack: __PACK__
+version: "1.0.0"
+title: __Title__
+description: >
+  One sentence on what this service line does, who asks for it and what the humans decide.
+  Everything a pack needs is declared here and in the files beside it; the kernel is not edited.
+owner_role: hr_ops
+requires_kernel: ">=0.1"
+docs: docs/ADD_A_SERVICE_LINE.md

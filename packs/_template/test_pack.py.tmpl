@@ -1,0 +1,56 @@
+"""__Title__ pack: the rule decides, the skill fulfils, a person appears only when the rule says so.
+Copied to tests/test_pack___PACK__.py by `peopleos new pack`."""
+
+from __future__ import annotations
+
+import pytest
+from starlette.testclient import TestClient
+
+from peopleos.kernel.db import DbContext
+
+pytestmark = pytest.mark.db
+
+
+@pytest.fixture(scope="module")
+def client(kernel):
+    from peopleos.api.app import create_app
+
+    return TestClient(create_app())
+
+
+def _login(client, email, settings):
+    r = client.post("/api/auth/login", json={"email": email, "password": settings.demo_password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def _status(kernel, run_id):
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        return kernel.engine.status(conn, run_id)
+
+
+def test_small_request_is_approved_by_rule_and_fulfilled(kernel, client, settings, scripted):
+    h = _login(client, "ravi.nair@tbo.example", settings)
+    r = client.post("/api/__PACK__/request", json={"amount_inr": 5000, "note": "please"}, headers=h)
+    assert r.status_code == 200, r.text
+    (run_id,) = r.json()["started_runs"]
+    kernel.engine.run_until_idle()
+    st = _status(kernel, run_id)
+    assert st.state == "completed", [(s["step_id"], s["state"]) for s in st.steps]
+    assert st.step("decide")["output"]["decision"] == "auto_approve_by_rule"
+    assert st.step("manager_review")["state"] == "skipped"
+
+
+def test_over_the_limit_is_a_reserved_exception(kernel, client, settings, scripted):
+    h = _login(client, "ravi.nair@tbo.example", settings)
+    r = client.post("/api/__PACK__/request", json={"amount_inr": 80000}, headers=h)
+    (run_id,) = r.json()["started_runs"]
+    kernel.engine.run_until_idle()
+    st = _status(kernel, run_id)
+    assert st.state == "waiting" and st.step("exception")["state"] == "human"
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        task = conn.execute(
+            "select kind, assignee_user_id from human_task where run_id = %s and status = 'open'",
+            (run_id,),
+        ).fetchone()
+    assert task["kind"] == "exception" and task["assignee_user_id"]

@@ -1,0 +1,19 @@
+skills:
+  - name: __PACK__.facts
+    title: Load the facts the rule needs (reads only; P1/P2 fields)
+    action: read:__PACK__
+    is_write: false
+    data_classes: [P1, P2]
+    python: skills.py:facts
+  - name: __PACK__.fulfil
+    title: Carry out the approved request through connectors and notify
+    action: __PACK__.fulfil
+    is_write: true
+    data_classes: [P1, P2]
+    python: skills.py:fulfil
+  - name: __PACK__.decline
+    title: Tell the requester the request was declined
+    action: notify.send
+    is_write: true
+    data_classes: [P1]
+    python: skills.py:decline
