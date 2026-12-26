@@ -1,0 +1,130 @@
+# PeopleOS local stack.
+# Every port is published on 127.0.0.1 only. Host ports come from .env.
+#
+#   docker compose up -d db mocks          # the minimum for native development
+#   docker compose --profile app up -d     # also run api, worker and web as containers
+#   docker compose --profile keycloak up -d keycloak   # optional real OIDC provider
+#   docker compose --profile ollama up -d ollama       # optional containerised Ollama (native is lighter)
+#
+# Full reset (DELETES ALL DATA):  docker compose down -v
+name: peopleos
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: peopleos-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-peopleos}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/db-init:/docker-entrypoint-initdb.d:ro
+    shm_size: 128mb
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-peopleos}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  mocks:
+    # Mock IT / Admin / Finance / Directory APIs that the connectors wrap.
+    build:
+      context: ./mocks
+    container_name: peopleos-mocks
+    ports:
+      - "127.0.0.1:${MOCKS_PORT:-8100}:8100"
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8100/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: peopleos-api
+    command: ["peopleos", "run", "api", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://peopleos_app:${POSTGRES_APP_PASSWORD}@db:5432/${POSTGRES_DB:-peopleos}
+      DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-peopleos}
+      MOCKS_BASE_URL: http://mocks:8100
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_IN_DOCKER:-http://host.docker.internal:11434}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mocks:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 768m
+
+  worker:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: peopleos-worker
+    command: ["peopleos", "run", "worker"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://peopleos_app:${POSTGRES_APP_PASSWORD}@db:5432/${POSTGRES_DB:-peopleos}
+      DATABASE_ADMIN_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-peopleos}
+      MOCKS_BASE_URL: http://mocks:8100
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_IN_DOCKER:-http://host.docker.internal:11434}
+    depends_on:
+      db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 768m
+
+  web:
+    profiles: ["app"]
+    build:
+      context: ./web
+    container_name: peopleos-web
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:80"
+    depends_on:
+      - api
+    mem_limit: 64m
+
+  keycloak:
+    # Optional real OIDC provider. Off by default: the demo uses the built-in mock OIDC login.
+    profiles: ["keycloak"]
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: peopleos-keycloak
+    command: ["start-dev", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin-change-me}
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+    mem_limit: 768m
+
+  ollama:
+    # Optional containerised Ollama. On the 4 GB profile run Ollama natively instead (lighter, uses the GPU).
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    container_name: peopleos-ollama
+    ports:
+      - "127.0.0.1:${OLLAMA_COMPOSE_PORT:-11435}:11434"
+    volumes:
+      - ollama:/root/.ollama
+
+volumes:
+  pgdata:
+  ollama:
