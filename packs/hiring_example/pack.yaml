@@ -1,0 +1,14 @@
+pack: hiring
+version: "1.0.0"
+title: Hiring (example service line)
+description: >
+  Blind ranking on structured, job-relevant features from the requisition's own criteria: every
+  application gets a rank with criteria, weights and an evidence span, computed in code. Name,
+  photo, gender, age, address and their proxies are stripped before anything is scored, and a
+  resume that tries to instruct the system is quarantined for a person. A recruiter reviews every
+  rank and may override it with a logged reason; rejection is a reserved decision for the hiring
+  manager and the Head of HR with re-authentication. The adverse-impact report is counted in
+  code and never reaches a model. Built from packs/_template without touching the kernel.
+owner_role: recruiter
+requires_kernel: ">=0.1"
+docs: docs/ADD_A_SERVICE_LINE.md#the-hiring-example

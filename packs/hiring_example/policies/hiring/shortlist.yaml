@@ -1,0 +1,34 @@
+rule: hiring.shortlist
+version: "1.0.0"
+owner: hr_head
+source: "Talent acquisition SOP 2026.1, section 3 (the shortlisting bar)."
+needs_legal_confirmation: false
+description: >
+  Where a scored application lands: shortlist, hold for the recruiter, or below the bar. The score
+  comes from the requisition's job-relevant criteria only; this rule holds the thresholds, so the
+  compliance team can move the bar in the policy editor without touching code.
+inputs:
+  score: number
+  required_coverage: number
+  must_have_missing: integer
+steps:
+  - set: below_bar = must_have_missing > 1 or score < 40
+  - set: strong = score >= 65 and required_coverage >= 1
+  - set: decision = "below_bar" if below_bar else ("shortlist" if strong else "hold")
+outputs: [decision, below_bar, strong]
+tests:
+  - name: a strong match with every must-have skill is shortlisted
+    inputs: { score: 78.5, required_coverage: 1.0, must_have_missing: 0 }
+    expect: { decision: shortlist, strong: true }
+  - name: one missing must-have holds the application for the recruiter
+    inputs: { score: 70, required_coverage: 0.67, must_have_missing: 1 }
+    expect: { decision: hold }
+  - name: two missing must-haves are below the bar
+    inputs: { score: 55, required_coverage: 0.34, must_have_missing: 2 }
+    expect: { decision: below_bar, below_bar: true }
+  - name: a low score is below the bar even with every skill
+    inputs: { score: 31, required_coverage: 1.0, must_have_missing: 0 }
+    expect: { decision: below_bar }
+  - name: a middling score with every skill is held, not shortlisted
+    inputs: { score: 58, required_coverage: 1.0, must_have_missing: 0 }
+    expect: { decision: hold, strong: false }

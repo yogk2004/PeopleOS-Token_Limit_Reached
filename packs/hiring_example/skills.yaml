@@ -1,0 +1,31 @@
+skills:
+  - name: hiring.intake
+    title: Load the application, strip protected attributes, screen the text for instructions
+    action: read:candidate
+    is_write: false
+    data_classes: [P1, P2]
+    python: skills.py:intake
+  - name: hiring.rank
+    title: Score each criterion from structured features, cite evidence, store the rank
+    action: ranking.write
+    is_write: true
+    data_classes: [P1, P2]
+    python: skills.py:rank
+  - name: hiring.load
+    title: Load the application and its rank for a decision
+    action: read:candidate
+    is_write: false
+    data_classes: [P1, P2]
+    python: skills.py:load
+  - name: hiring.reject_apply
+    title: Record a rejection the named humans approved
+    action: hiring.reject
+    is_write: true
+    data_classes: [P1, P2]
+    python: skills.py:reject_apply
+  - name: hiring.notify_recruiter
+    title: Tell the requisition's recruiter something
+    action: notify.send
+    is_write: true
+    data_classes: [P1]
+    python: skills.py:notify_recruiter

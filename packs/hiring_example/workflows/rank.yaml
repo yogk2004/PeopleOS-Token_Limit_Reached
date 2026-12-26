@@ -1,0 +1,79 @@
+workflow: hiring.rank.v1
+version: "1.0.0"
+title: Application ranked with reasons
+description: >
+  Structured, job-relevant features only. Protected attributes are stripped in code before
+  anything else happens; a resume that tries to instruct the system is quarantined for a person;
+  the rank, criteria, weights and evidence are stored with the application and a recruiter reviews
+  them. The model is consulted only when the applicant tracking system sent no structured
+  features, and then it sees a masked resume with the identity lines removed.
+trigger:
+  event: candidate.applied
+  subject_type: candidate
+  subject_id: "{{ event.cand_id }}"
+  inputs: { cand_id: "{{ event.cand_id }}" }
+budget_inr: 0.50
+tags: [hiring, fairness, blind-screening]
+steps:
+  - id: intake
+    type: skill
+    title: "1. Load the application, strip protected attributes, screen the text"
+    skill: hiring.intake
+    params: { cand_id: "{{ inputs.cand_id }}" }
+    save_as: app
+
+  - id: quarantine
+    type: human_task
+    title: "Security: the resume tries to instruct the system; a person reads it first"
+    when: "{{ vars.app.injection }}"
+    kind: security
+    assignees: [recruiter]
+    evidence:
+      candidate: "{{ vars.app.cand_token }}"
+      findings: "{{ vars.app.findings }}"
+      requisition_id: "{{ vars.app.req_id }}"
+      note: "Nothing changed on the application. Approve to rank it from the structured fields without a model; reject to leave it as applied."
+    inputs: { requisition_id: "{{ vars.app.req_id }}" }
+    on_reject: done
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: hr_head }
+
+  - id: extract
+    type: agent
+    title: "2. Structured features from the masked resume (only when the ATS sent none)"
+    when: "{{ not vars.app.has_features and not vars.app.injection }}"
+    agent: resume_extractor
+    confidence_threshold: 0.75
+    on_low_confidence: human_task
+    review_roles: [recruiter]
+    inputs:
+      resume_text: "{{ vars.app.resume_masked }}"
+      feature_keys: "{{ vars.app.feature_keys }}"
+
+  - id: rank
+    type: skill
+    title: "3. Score every criterion, cite the evidence, store the rank"
+    skill: hiring.rank
+    params:
+      cand_id: "{{ inputs.cand_id }}"
+      features: "{{ steps.extract.features if ('extract' in steps and 'features' in steps.extract) else vars.app.features }}"
+      extracted_by_model: "{{ 'extract' in steps and 'features' in steps.extract }}"
+    save_as: ranking
+
+  - id: review
+    type: human_task
+    title: "4. Recruiter reviews the rank and its reasons"
+    kind: review
+    assignees: [recruiter]
+    evidence:
+      candidate: "{{ vars.app.cand_token }}"
+      rank: "{{ vars.ranking.rank }}"
+      score: "{{ vars.ranking.score }}"
+      decision: "{{ vars.ranking.decision }}"
+      criteria: "{{ vars.ranking.criteria }}"
+      excluded: "{{ vars.ranking.excluded }}"
+    inputs: { requisition_id: "{{ vars.app.req_id }}" }
+    on_reject: done
+    sla: { remind: PT48H, escalate_after: P5D, escalate_to: hr_head }
+
+  - id: done
+    type: end

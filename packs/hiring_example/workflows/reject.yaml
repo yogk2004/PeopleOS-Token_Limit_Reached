@@ -1,0 +1,48 @@
+workflow: hiring.reject.v1
+version: "1.0.0"
+title: Rejection (reserved decision)
+description: >
+  A recruiter asks; the hiring manager and then the Head of HR decide, each after re-authenticating,
+  with the ranking explanation in front of them. Only after both approve does the stage change.
+  No agent and no rule can take this decision.
+trigger:
+  event: candidate.reject_requested
+  subject_type: candidate
+  subject_id: "{{ event.cand_id }}"
+  inputs: { cand_id: "{{ event.cand_id }}", reason: "{{ event.reason }}" }
+  acting_as: requester
+budget_inr: 0.0
+tags: [hiring, reserved]
+steps:
+  - id: load
+    type: skill
+    title: "1. The application and its rank"
+    skill: hiring.load
+    params: { cand_id: "{{ inputs.cand_id }}" }
+    save_as: app
+
+  - id: reject
+    type: skill
+    title: "2. Reject: reserved for the hiring manager, then the Head of HR"
+    skill: hiring.reject_apply
+    action: hiring.reject
+    params: { cand_id: "{{ inputs.cand_id }}", reason: "{{ inputs.reason }}" }
+    inputs: { requisition_id: "{{ vars.app.req_id }}" }
+    evidence:
+      candidate: "{{ vars.app.cand_token }}"
+      ranking_explanation: "{{ vars.app.ranking }}"
+      recruiter_reason: "{{ inputs.reason }}"
+    on_reject: declined
+
+  - id: declined
+    type: skill
+    title: "The named approvers declined the rejection; the recruiter is told"
+    when: "{{ 'decision' in steps.reject and steps.reject.decision == 'rejected' }}"
+    skill: hiring.notify_recruiter
+    params:
+      cand_id: "{{ inputs.cand_id }}"
+      title: "Rejection declined"
+      body: "The approvers declined to reject {{ vars.app.cand_token }}. The application stays in its current stage."
+
+  - id: done
+    type: end
