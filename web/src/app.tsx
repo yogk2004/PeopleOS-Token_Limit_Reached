@@ -14,6 +14,7 @@ import { OnboardingPage } from "./pages/Onboarding";
 import { PeoplePage } from "./pages/People";
 import { AccessPage } from "./pages/Access";
 import { DashboardPage } from "./pages/Dashboard";
+import { PoliciesPage } from "./pages/Policies";
 import { RunDetailPage } from "./pages/RunDetail";
 import { RunsPage } from "./pages/Runs";
 
@@ -49,6 +50,7 @@ export function App() {
                 <Route path="people" element={<PeoplePage />} />
           <Route path="access" element={<AccessPage />} />
           <Route path="dashboard" element={<DashboardPage />} />
+          <Route path="policies" element={<PoliciesPage />} />
           <Route path="runs/:runId" element={<RunDetailPage />} />
                 <Route path="design-system" element={<DesignSystemPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

@@ -374,3 +374,42 @@ export interface BenchmarkRow {
   sizes: Record<string, number> | null; git_sha: string | null; projection: Projection | null; faults_injected: Record<string, number> | null;
 }
 export const FAMILY_LABEL: Record<string, string> = { onboarding: "Onboarding", exit: "Exit", leave: "Leave", helpdesk: "Helpdesk" };
+
+// ---- policy editor ---------------------------------------------------------------------------
+export interface PolicyRule {
+  rule_id: string; version: string; owner: string; needs_legal_confirmation: boolean; description: string; citation: string;
+  domain: string; path: string | null; inputs: Record<string, string>; outputs: string[]; tests: number;
+  active_version_id: number | null; pending_versions: number;
+}
+export interface PolicyYou { user_id: string; can_propose: boolean; can_approve: boolean }
+export interface PolicyVersion {
+  id: number; rule_id: string; semver: string; yaml: string; source: string | null; owner: string | null;
+  effective_from: string | null; effective_to: string | null; status: "proposed" | "tested" | "approved" | "active" | "retired" | "rejected";
+  tests_passed: boolean | null; tests_report: Array<{ rule: string; test: string; ok: boolean; failures: string[] }> | null;
+  shadow_report: ShadowReport | null; needs_legal_confirmation: boolean; proposed_by: string | null; approved_by: string | null;
+  activated_by: string | null; approved_at: string | null; activated_at: string | null; created_at: string; note: string | null; diff: string | null;
+  step_up_verified: boolean;
+}
+export interface ShadowReport { replayed: number; same: number; changed: number; errors: number; first_error: string; samples: Array<{ at: string; inputs: Record<string, unknown>; changes: Record<string, { before: unknown; after: unknown }> }>; note: string }
+export interface PolicyDetail extends PolicyRule {
+  yaml: string; versions: PolicyVersion[]; evaluations: number; last_evaluated: string | null;
+  override: { version_id: number; semver: string; activated_at: string | null; effective_from: string | null } | null; you: PolicyYou;
+}
+export interface CheckReport {
+  rule_id: string; ok: boolean; problems: string[]; diff: string[]; tests: Array<{ rule: string; test: string; ok: boolean; failures: string[] }>;
+  tests_passed: boolean; shadow: ShadowReport | null; summary: Record<string, unknown>;
+}
+export interface PolicyReference {
+  functions: Array<{ name: string; signature: string; description: string; example: string }>;
+  types: Array<{ type: string; meaning: string }>; operators: string[]; forbidden: string[];
+  document: { required: string[]; optional: string[]; flag_kinds: string[]; statuses: string[] };
+  test_format: Record<string, string>; lifecycle: string[];
+}
+export interface HelpReply {
+  answer: string; citations: Array<{ id: string; heading: string; section: string; text: string }>; suggested_yaml: string;
+  drafts_only: boolean; model: string; tier: string; cost_inr: number; note: string;
+  passages: Array<{ id: string; heading: string; section: string; text: string; score: number }>;
+}
+export const VERSION_TONE: Record<PolicyVersion["status"], "neutral" | "primary" | "accent" | "ok" | "warn" | "danger" | "info"> = {
+  proposed: "warn", tested: "info", approved: "primary", active: "ok", retired: "neutral", rejected: "danger",
+};

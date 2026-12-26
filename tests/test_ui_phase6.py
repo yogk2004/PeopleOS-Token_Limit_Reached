@@ -8,6 +8,7 @@ private/screenshots/ for the screenshot checklist.
 # ruff: noqa: F811  (fixtures are re-imported from test_ui_smoke on purpose)
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -57,3 +58,41 @@ def test_dashboard_is_not_for_employees(page: Page, web_url: str) -> None:
         page.get_by_text("Impact dashboard").count() == 0
         or page.get_by_text("could not load").count() == 1
     )
+
+
+def test_policy_editor_checks_a_draft_and_shows_the_keyword_panel(page: Page, web_url: str) -> None:
+    _login(page, web_url, "rohan.das@tbo.example")
+    page.get_by_role("link", name="Policies").click()
+    page.get_by_role("heading", name="Policy editor").wait_for()
+    page.get_by_role("button", name="fnf_timeline").click()
+    page.get_by_role("heading", name="exit.fnf_timeline").wait_for()
+    editor = page.get_by_label("Rule YAML")
+    text = editor.input_value()
+    assert text.startswith("rule: exit.fnf_timeline")
+    # the keyword panel lists the working-day helpers, the docs link points at the guide
+    assert page.get_by_text("add_working_days(d, n)").is_visible()
+    # a draft with a wrong test fails the golden run, a bumped version with a new test passes
+    editor.fill(
+        text.replace('version: "1.0.0"', 'version: "1.9.0"').replace('"2026-02-17"', '"2026-02-18"')
+    )
+    page.get_by_role("button", name="Check draft").click()
+    page.get_by_text("Schema fine, golden tests fail").wait_for()
+    editor.fill(
+        text.replace('version: "1.0.0"', 'version: "1.9.0"')
+        + '  - name: a monday LWD settles on wednesday\n    inputs: { last_working_day: 2026-02-09 }\n    expect: { settlement_due: "2026-02-11" }\n'
+    )
+    page.get_by_role("button", name="Check draft").click()
+    page.get_by_text("Ready for a second approver").wait_for()
+    page.get_by_role("tab", name=re.compile("diff")).click()
+    assert page.get_by_text('+version: "1.9.0"').is_visible()
+    page.get_by_role("tab", name=re.compile("golden tests")).click()
+    _settled_shot(page, "06_policy_editor")
+    # the help chatbot answers from the guide and offers drafts only
+    page.get_by_role("tab", name="Help chatbot").click()
+    page.get_by_label("Question for the help chatbot").fill(
+        "How do I add a deadline two working days after the last working day?"
+    )
+    page.get_by_role("button", name="Ask the guide").click()
+    page.get_by_text("Sources").wait_for(timeout=90_000)
+    assert page.get_by_text("POLICY_AUTHORING#").first.is_visible()
+    assert page.get_by_role("button", name="Activate").count() == 0
