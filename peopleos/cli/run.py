@@ -1,4 +1,4 @@
-"""`peopleos run api|worker|mocks`."""
+"""`peopleos run api|worker|mocks|web`."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import os
 
 import typer
 
-run_app = typer.Typer(help="Run a process: api, worker or mocks.", no_args_is_help=True)
+run_app = typer.Typer(help="Run a process: api, worker, mocks or web.", no_args_is_help=True)
 
 
 @run_app.command()
@@ -44,6 +44,34 @@ def mocks(host: str = "127.0.0.1", port: int | None = None, fault_rate: float = 
 
     os.environ["MOCK_FAULT_RATE"] = str(fault_rate)
     uvicorn.run("mocks.app:app", host=host, port=port or get_settings().mocks_port)
+
+
+@run_app.command()
+def web(port: int | None = None, api_port: int | None = None, install: bool = True) -> None:
+    """Start the Vite dev server for the web app on 127.0.0.1 (proxies /api to the API port)."""
+    import shutil
+    import subprocess
+
+    from peopleos.settings import REPO_ROOT, get_settings
+
+    s = get_settings()
+    web_dir = REPO_ROOT / "web"
+    npm = shutil.which("npm") or shutil.which("npm.cmd")
+    if npm is None:
+        typer.echo(
+            "npm was not found. Install Node.js 22+ (https://nodejs.org) and retry.", err=True
+        )
+        raise typer.Exit(1)
+    env = dict(os.environ)
+    env["WEB_PORT"] = str(port or s.web_port)
+    env["API_PORT"] = str(api_port or s.api_port)
+    if install and not (web_dir / "node_modules").exists():
+        typer.echo("Installing web dependencies (npm ci) ...")
+        subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=web_dir, env=env, check=True)
+    typer.echo(
+        f"web: http://127.0.0.1:{env['WEB_PORT']}  (API proxied to 127.0.0.1:{env['API_PORT']})"
+    )
+    raise typer.Exit(subprocess.call([npm, "run", "dev"], cwd=web_dir, env=env))
 
 
 def register(app: typer.Typer) -> None:
