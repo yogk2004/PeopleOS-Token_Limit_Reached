@@ -336,6 +336,7 @@ def _register_optional_groups() -> None:
         "peopleos.cli.policies",
         "peopleos.cli.hardware",
         "peopleos.cli.models",
+        "peopleos.cli.rag",
         "peopleos.cli.packs",
         "peopleos.cli.docs",
         "peopleos.cli.benchmark",
