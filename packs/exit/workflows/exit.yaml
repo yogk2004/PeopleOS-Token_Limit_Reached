@@ -1,0 +1,269 @@
+workflow: exit.v1
+version: "1.0.0"
+pack: exit
+title: Resignation to settlement
+description: >
+  Notice and last working day computed by rule, a drafted approver summary, the reserved acceptance
+  (manager then HR business partner), an optional reserved early-release agreement, clearances with a
+  T-minus timeline, the full and final draft in payroll, a reserved release (finance controller then
+  HR head), access revoked on the last working day, and a settlement watch.
+trigger:
+  event: hr.resignation.submitted
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+  inputs: { request: "{{ event.request }}" }
+  acting_as: requester   # the person who filed is the requester: separation of duties applies
+budget_inr: 3.0
+tags: [exit, reserved, statutory]
+steps:
+  - id: intake
+    type: set
+    title: "1. Resignation received"
+    set: { request: "{{ inputs.request }}" }
+
+  - id: facts
+    type: skill
+    title: "2. Notice period, last working day, balances and tenure"
+    skill: exit.facts
+    params:
+      resignation_date: "{{ vars.request.resignation_date }}"
+      requested_last_working_day: "{{ vars.request.requested_last_working_day }}"
+      reason_category: "{{ vars.request.reason_category }}"
+    save_as: facts
+
+  - id: summary
+    type: agent
+    title: "3. Approver summary (drafted by a small model, never decides)"
+    agent: exit_summariser
+    confidence_threshold: 0.6
+    on_low_confidence: fallback_rule
+    fallback_rule: exit.summary_template
+    inputs:
+      notice_days: "{{ vars.facts.notice_days }}"
+      shortfall_days: "{{ vars.facts.shortfall_days }}"
+      early_release_requested: "{{ vars.facts.early_release_requested }}"
+      el_balance_days: "{{ vars.facts.el_balance_days }}"
+      tenure_years: "{{ vars.facts.tenure_years }}"
+      on_probation: "{{ vars.facts.on_probation }}"
+      reason_category: "{{ vars.facts.reason_category }}"
+
+  - id: accept
+    type: skill
+    title: "4. Accept the resignation (reserved: manager, then HR business partner)"
+    skill: employment.update
+    action: resignation.accept
+    params:
+      status: on_notice
+      fields:
+        resignation_date: "{{ vars.request.resignation_date }}"
+        last_working_day: "{{ vars.facts.earliest_lwd }}"
+      reason: resignation accepted
+    evidence:
+      notice_calc:
+        notice_days: "{{ vars.facts.notice_days }}"
+        earliest_lwd: "{{ vars.facts.earliest_lwd }}"
+        requested_lwd: "{{ vars.facts.requested_lwd }}"
+        shortfall_days: "{{ vars.facts.shortfall_days }}"
+        on_probation: "{{ vars.facts.on_probation }}"
+        rule_version: "{{ vars.facts.rule_version }}"
+        needs_legal_confirmation: "{{ vars.facts.needs_legal_confirmation }}"
+      leave_balance: { el_days: "{{ vars.facts.el_balance_days }}" }
+      handover_status: "{{ vars.facts.handover_status }}"
+      summary: "{{ steps.summary.summary }}"
+    on_reject: withdrawn
+
+  - id: early_release
+    type: skill
+    title: "5. Agree the earlier release date (reserved: manager, then HR business partner)"
+    when: "{{ vars.facts.early_release_requested }}"
+    skill: employment.update
+    action: exit.release_date.agree
+    params:
+      fields: { last_working_day: "{{ vars.facts.requested_lwd }}" }
+      reason: early release agreed; notice shortfall recovered in the settlement
+    evidence:
+      notice_calc:
+        notice_days: "{{ vars.facts.notice_days }}"
+        earliest_lwd: "{{ vars.facts.earliest_lwd }}"
+        requested_lwd: "{{ vars.facts.requested_lwd }}"
+        shortfall_days: "{{ vars.facts.shortfall_days }}"
+      buyout: { shortfall_days: "{{ vars.facts.shortfall_days }}", applicable: "{{ vars.facts.buyout_applicable }}" }
+    on_reject: lwd
+
+  - id: lwd
+    type: set
+    title: "5. Last working day fixed"
+    set:
+      lwd: "{{ steps.early_release.changes.last_working_day if ('early_release' in steps and 'changes' in steps.early_release) else vars.facts.earliest_lwd }}"
+      early_release_agreed: "{{ 'early_release' in steps and 'changes' in steps.early_release }}"
+
+  - id: timeline
+    type: rule
+    title: "6. T-minus timeline from the two-working-day settlement deadline"
+    rule: exit.fnf_timeline
+    inputs: { last_working_day: "{{ vars.lwd }}" }
+
+  - id: announce
+    type: skill
+    title: "6. Tell the leaver, the manager and HR what happens next"
+    skill: exit.notify_acceptance
+    params:
+      lwd: "{{ vars.lwd }}"
+      settlement_due: "{{ steps.timeline.settlement_due }}"
+      manager_handover_due: "{{ steps.timeline.manager_handover_due }}"
+      early_release: "{{ vars.early_release_agreed }}"
+
+  - id: clearances
+    type: parallel
+    title: "7-9. Clearances"
+    branches:
+      - id: it
+        title: "7. IT offboarding ticket"
+        steps:
+          - id: it_ticket
+            type: skill
+            title: "7. Open the IT offboarding ticket"
+            skill: exit.it_ticket
+            params: { lwd: "{{ vars.lwd }}" }
+            on_error: { retry: 3, backoff: PT2S, then: human_task }
+      - id: handover
+        title: "8. Manager handover"
+        steps:
+          - id: manager_handover
+            type: human_task
+            title: "8. Manager confirms the handover"
+            kind: approval
+            assignees: [reporting_manager]
+            human_touch_kind: manager_confirm
+            evidence:
+              due: "{{ steps.timeline.manager_handover_due }}"
+              assets_allocated: "{{ vars.facts.assets_allocated }}"
+              checklist: [work items reassigned, documents shared, access list reviewed, customer contacts handed over]
+            sla: { remind: PT72H, escalate_after: P5D, escalate_to: hr_bp }
+            on_reject: handover_exception
+          - id: handover_exception
+            type: human_task
+            title: "8. Handover not confirmed: HR follows up"
+            when: "{{ 'manager_handover' in steps and steps.manager_handover.decision == 'rejected' }}"
+            kind: exception
+            assignees: [hr_bp]
+            evidence: { manager_decision: "{{ steps.manager_handover.decision }}" }
+      - id: finance
+        title: "9. Finance dues"
+        steps:
+          - id: finance_dues
+            type: skill
+            title: "9. Advances and recoveries on payroll"
+            skill: exit.finance_dues
+            on_error: { retry: 3, backoff: PT2S, then: human_task }
+
+  - id: fnf_draft
+    type: skill
+    title: "10. Full and final draft in payroll (amounts computed in code, never in the run)"
+    skill: exit.fnf_draft
+    params:
+      lwd: "{{ vars.lwd }}"
+      settlement_due: "{{ steps.timeline.settlement_due }}"
+      shortfall_days: "{{ vars.facts.shortfall_days }}"
+      early_release_agreed: "{{ vars.early_release_agreed }}"
+      handover_done: "{{ 'manager_handover' in steps and steps.manager_handover.decision == 'approved' }}"
+    save_as: fnf
+    on_error: { retry: 3, backoff: PT2S, then: human_task }
+
+  - id: fnf_exception
+    type: human_task
+    title: "10. Settlement needs finance attention"
+    when: "{{ len(vars.fnf.discrepancies) > 0 }}"
+    kind: exception
+    assignees: [finance_controller]
+    evidence: { discrepancies: "{{ vars.fnf.discrepancies }}", components: "{{ vars.fnf.components }}" }
+
+  - id: wait_t3
+    type: wait
+    title: "11. Three working days before the last day"
+    timeout: "{{ 'P' + str(max(0, days_between(now, vars.fnf.t3_date))) + 'D' }}"
+    on_timeout: continue
+
+  - id: chase
+    type: skill
+    title: "11. Chase pending clearances"
+    skill: exit.chase
+    params:
+      ticket_ref: "{{ steps.it_ticket.ticket_ref if ('it_ticket' in steps and 'ticket_ref' in steps.it_ticket) else '' }}"
+      handover_done: "{{ 'manager_handover' in steps and steps.manager_handover.decision == 'approved' }}"
+      lwd: "{{ vars.lwd }}"
+
+  - id: wait_t1
+    type: wait
+    title: "12. One working day before the last day"
+    timeout: "{{ 'P' + str(max(0, days_between(now, vars.fnf.t1_date))) + 'D' }}"
+    on_timeout: continue
+
+  - id: fnf_final
+    type: skill
+    title: "12. Final leave balance check"
+    skill: exit.fnf_final
+    params: { encashable_days: "{{ vars.fnf.encashable_days }}" }
+    save_as: final
+
+  - id: final_exception
+    type: human_task
+    title: "12. Leave balance changed after the draft"
+    when: "{{ vars.final.changed }}"
+    kind: exception
+    assignees: [finance_controller]
+    evidence: { before: "{{ vars.fnf.encashable_days }}", after: "{{ vars.final.encashable_days }}" }
+
+  - id: release
+    type: skill
+    title: "13. Release the settlement (reserved: finance controller, then HR head)"
+    skill: exit.release_payment
+    evidence:
+      fnf_draft: "{{ vars.fnf }}"
+      final_balance: "{{ vars.final }}"
+      settlement_due: "{{ steps.timeline.settlement_due }}"
+    on_reject: release_held
+
+  - id: release_held
+    type: human_task
+    title: "13. Settlement held: finance to resolve"
+    when: "{{ 'release' in steps and steps.release.decision == 'rejected' }}"
+    kind: exception
+    assignees: [finance_controller]
+    evidence: { fnf: "{{ vars.fnf }}" }
+
+  - id: lwd_wait
+    type: wait
+    title: "14. Last working day"
+    timeout: "{{ 'P' + str(max(0, days_between(now, vars.fnf.lwd_next))) + 'D' }}"
+    on_timeout: continue
+
+  - id: revoke
+    type: skill
+    title: "14. Revoke access and return assets"
+    skill: exit.revoke_access
+    on_error: { retry: 3, backoff: PT2S, then: human_task }
+
+  - id: exited
+    type: skill
+    title: "14. Employment record: exited"
+    skill: employment.update
+    params: { status: exited, fields: { exit_date: "{{ vars.lwd }}" }, reason: last working day passed }
+
+  - id: settlement_watch
+    type: skill
+    title: "15. Paid within two working days? Alert finance if not"
+    skill: exit.settlement_watch
+    params: { settlement_due: "{{ steps.timeline.settlement_due }}" }
+
+  - id: done
+    type: end
+
+  - id: withdrawn
+    type: skill
+    title: "Resignation not accepted"
+    skill: record.note
+    params: { action: resignation.not_accepted, text: "Resignation was not accepted by the named approvers; employment continues." }
+
+  - id: finish
+    type: end

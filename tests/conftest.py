@@ -140,3 +140,120 @@ def people(kernel):
                 return load_principal(conn, row["user_id"])
 
     return _People()
+
+
+# ---- Phase 5: shipped packs with scripted models and a controllable clock ---------------------
+class RoutingFake:
+    """Built lazily (FakeProvider import is cheap but keeps conftest import-light)."""
+
+
+def _routing_fake_class():
+    import json
+
+    from peopleos.kernel.models.fake import FakeProvider
+
+    class _RoutingFake(FakeProvider):
+        """Answers by the shape of the masked payload, so every pack agent gets a plausible reply."""
+
+        def chat(self, model, request):
+            try:
+                payload = json.loads(request.messages[-1].content)
+            except ValueError:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            if "documents" in payload:
+                ok = bool(payload.get("all_checks_passed")) and not payload.get("missing")
+                self.default = {
+                    "decision": "accept" if ok else "needs_human",
+                    "issues": [] if ok else ["code flagged an issue"],
+                    "confidence": 0.93,
+                    "reasoning": "scripted",
+                }
+            elif "start_date" in payload:
+                self.default = {
+                    "note": f"Welcome to the {payload.get('team')} team. See you on {payload.get('start_date')}.",
+                    "confidence": 0.9,
+                    "reasoning": "scripted",
+                }
+            elif "reply" in payload:
+                self.default = {
+                    "sentiment": "positive",
+                    "themes": ["team", "tooling"],
+                    "follow_up": False,
+                    "confidence": 0.9,
+                    "reasoning": "scripted",
+                }
+            elif "notice_days" in payload:
+                self.default = {
+                    "summary": (
+                        f"Resignation with a {payload.get('notice_days')}-day notice; "
+                        f"shortfall {payload.get('shortfall_days')} days; "
+                        f"earned leave {payload.get('el_balance_days')} days."
+                    ),
+                    "confidence": 0.9,
+                    "reasoning": "scripted",
+                }
+            elif "answers" in payload:
+                self.default = {
+                    "sentiment": "neutral",
+                    "themes": ["growth", "manager"],
+                    "would_recommend": True,
+                    "follow_up": True,
+                    "confidence": 0.9,
+                    "reasoning": "scripted",
+                }
+            else:
+                self.default = {"confidence": 0.2}
+            return super().chat(model, request)
+
+    return _RoutingFake
+
+
+@pytest.fixture(scope="module")
+def scripted(kernel, settings, envelope, mocks_client):
+    """Real gateway over scripted providers and a controllable clock on the shared kernel.
+
+    Restored afterwards; runs of shipped workflows still open are cancelled so later modules'
+    fast clocks never drive them into real model calls."""
+    from types import SimpleNamespace
+
+    from peopleos.kernel.clock import Clock
+    from peopleos.kernel.db import DbContext
+    from peopleos.kernel.models.agent_runner import GatewayAgentRunner
+    from peopleos.kernel.models.config import load_models_config
+    from peopleos.kernel.models.gateway import build_gateway
+    from peopleos.kernel.pdp.governance import Governance
+
+    fake_cls = _routing_fake_class()
+    cfg = load_models_config().model_copy(deep=True)
+    fakes = {
+        name: fake_cls(name, p, installed=["qwen2.5:1.5b"] if name == "ollama" else None)
+        for name, p in cfg.providers.items()
+    }
+    gw = build_gateway(
+        settings,
+        Governance.load(),
+        providers=fakes,
+        envelope=envelope,
+        config=cfg,
+        hardware_profile="ram_4gb",
+    )
+    saved = (kernel.engine.agent_runner, kernel.engine.clock, kernel.tasks.clock)
+    clock = Clock(scale=1)
+    kernel.engine.agent_runner = GatewayAgentRunner(gw)
+    kernel.engine.clock = clock
+    kernel.tasks.clock = clock
+    mocks_client.post("/_reset")
+    yield SimpleNamespace(gw=gw, fakes=fakes, clock=clock)
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        conn.execute(
+            """update step_run set state = 'skipped', ended_at = now()
+                where state in ('queued','waiting','human','claimed','paused')
+                  and run_id in (select run_id from workflow_run
+                                  where workflow_id not like 'demo.%%' and state in ('running','waiting','paused'))"""
+        )
+        conn.execute(
+            "update workflow_run set state = 'cancelled', ended_at = now() where workflow_id not like 'demo.%%' and state in ('running','waiting','paused')"
+        )
+    kernel.engine.agent_runner, kernel.engine.clock, kernel.tasks.clock = saved

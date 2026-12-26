@@ -1,0 +1,48 @@
+workflow: exit.interview.v1
+version: "1.0.0"
+pack: exit
+title: Exit interview
+description: Started by the acceptance event; the leaver answers when ready, a small model summarises, HR gets a signal.
+trigger:
+  event: hr.resignation.accepted
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+  inputs: { last_working_day: "{{ event.last_working_day }}" }
+budget_inr: 1.0
+tags: [exit, insights]
+steps:
+  - id: ask
+    type: skill
+    title: "Invite to the exit interview"
+    skill: exit.interview_ask
+    params: { last_working_day: "{{ inputs.last_working_day }}" }
+  - id: wait
+    type: wait
+    title: "Waiting for the answers"
+    until_event: exit.interview.submitted
+    timeout: P45D
+    on_timeout: continue
+    human_touch_kind: employee
+  - id: insights
+    type: agent
+    title: "Summarise for HR"
+    agent: exit_insights
+    when: "{{ 'event' in steps.wait }}"
+    confidence_threshold: 0.6
+    on_low_confidence: fallback_rule
+    fallback_rule: exit.interview_fallback
+    inputs:
+      answers: "{{ steps.wait.event.answers if 'event' in steps.wait else '' }}"
+      answer_length: "{{ len(steps.wait.event.answers) if 'event' in steps.wait else 0 }}"
+  - id: record
+    type: skill
+    title: "Record the summary"
+    skill: exit.interview_record
+    params:
+      sentiment: "{{ steps.insights.sentiment if 'sentiment' in steps.insights else 'not_given' }}"
+      themes: "{{ steps.insights.themes if 'themes' in steps.insights else [] }}"
+      would_recommend: "{{ steps.insights.would_recommend if 'would_recommend' in steps.insights else None }}"
+      follow_up: "{{ steps.insights.follow_up if 'follow_up' in steps.insights else False }}"
+      note: "{{ steps.insights.note if 'note' in steps.insights else '' }}"
+  - id: done
+    type: end

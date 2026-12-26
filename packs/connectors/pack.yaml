@@ -1,0 +1,10 @@
+pack: connectors
+version: "1.0.0"
+title: Shared connectors (IT, Admin and Facilities, Payroll)
+description: >
+  The company's system connectors, defined once and used by every pack. Each connector names the
+  role that owns it (outages escalate there), and points at the mock APIs by default; set the
+  *_BASE_URL variables in .env to point at real systems. `peopleos connector generate` scaffolds
+  a new one here.
+owner_role: it_owner
+requires_kernel: ">=0.1"

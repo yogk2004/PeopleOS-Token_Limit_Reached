@@ -1,0 +1,79 @@
+skills:
+  - name: exit.facts
+    title: Notice, last working day, balances and tenure (salary stays in code)
+    action: exit.facts
+    is_write: false
+    data_classes: [P1, P2]
+    python: skills.py:facts
+  - name: exit.notify_acceptance
+    title: Tell the leaver, the manager and HR what happens next
+    action: notify.send
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:notify_acceptance
+  - name: exit.it_ticket
+    title: Open the IT offboarding ticket
+    action: ticket.create
+    is_write: true
+    data_classes: [P1]
+    connector: it_directory
+    python: skills.py:it_ticket
+  - name: exit.finance_dues
+    title: Check payroll for advances and recoveries
+    action: read:payroll
+    is_write: false
+    data_classes: [P1]
+    connector: payroll
+    python: skills.py:finance_dues
+  - name: exit.fnf_draft
+    title: Draft the full and final settlement in payroll (amounts computed in code)
+    action: fnf.draft
+    is_write: true
+    data_classes: [P1, P2]
+    connector: payroll
+    python: skills.py:fnf_draft
+  - name: exit.chase
+    title: Chase pending clearances at T-3
+    action: notify.send
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:chase
+  - name: exit.fnf_final
+    title: Final leave balance into the draft at T-1
+    action: fnf.finalise
+    is_write: true
+    data_classes: [P1, P2]
+    connector: payroll
+    python: skills.py:fnf_final
+  - name: exit.release_payment
+    title: Release the settlement (reserved sign-off; payroll demands the approval reference)
+    action: fnf.release
+    is_write: true
+    data_classes: [P1]
+    connector: payroll
+    python: skills.py:release_payment
+  - name: exit.revoke_access
+    title: Deactivate directory account and access card on the last working day
+    action: access.revoke
+    is_write: true
+    data_classes: [P1]
+    python: skills.py:revoke_access
+  - name: exit.interview_ask
+    title: Invite the leaver to the exit interview
+    action: notify.send
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:interview_ask
+  - name: exit.interview_record
+    title: Record the interview summary for HR
+    action: exit.interview.record
+    is_write: true
+    data_classes: [P1]
+    python: skills.py:interview_record
+  - name: exit.settlement_watch
+    title: Settlement paid within two working days? Alert finance if not
+    action: read:payroll
+    is_write: true
+    data_classes: [P1]
+    connector: payroll
+    python: skills.py:settlement_watch

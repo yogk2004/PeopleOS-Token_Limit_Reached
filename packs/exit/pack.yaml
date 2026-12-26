@@ -1,0 +1,12 @@
+pack: exit
+version: "1.0.0"
+title: Resignation and exit
+description: >
+  Resignation to settled: notice and last working day, the reserved acceptance (manager, then HR
+  business partner), early-release agreement, clearances with a T-minus timeline, the full and
+  final draft in payroll, a reserved release sign-off (finance, then HR head), access revoked on
+  the last day, a separate exit-interview flow and a settlement watch against the two-working-day
+  deadline. Salary never enters the run context: amounts are computed in code and sent to payroll.
+owner_role: hr_ops
+requires_kernel: ">=0.1"
+docs: docs/USER_GUIDE.md#exit

@@ -131,6 +131,9 @@ def _emit(
         )
         if not d.allowed:
             raise HTTPException(403, d.reason)
+    # The event bus is the system: the caller is recorded on the event, the audit rows it writes
+    # (workflow starts, PDP decisions) are not limited by the caller's own row visibility.
+    with k.db.tx(ctx=DbContext.system()) as conn:
         return k.engine.ingest_event(conn, event_type, {"emp_id": emp_id, **payload}, principal=p)
 
 

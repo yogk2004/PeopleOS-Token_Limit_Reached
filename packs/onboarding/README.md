@@ -27,7 +27,7 @@ in code (name match, identifier format, last-4 match) and only the features trav
 - `workflows/onboarding.yaml`: the workflow.
 - `skills.yaml` + `skills.py`: pack skills (connector calls run as `agent:provisioner`; record keeping as the system).
 - `agents.yaml`: three narrow agents with prompts and output schemas.
-- `connectors.yaml`: IT assets, IT directory, Admin facilities, Payroll (mocks in Compose).
+- Connectors (IT assets, IT directory, Admin facilities, Payroll) come from the shared `packs/connectors` pack.
 - `api.py`: `/api/onboarding/*` routes (start a journey, submit documents, acknowledge policies, day-30 reply).
 - Rules live in `policies/onboarding/` (joining date, asset bundle, welcome template, check-in fallback) and `policies/statutory/pf.yaml`.
 

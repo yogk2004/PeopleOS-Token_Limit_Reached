@@ -7,100 +7,18 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
 
 from peopleos.kernel.audit import verify
-from peopleos.kernel.clock import Clock
 from peopleos.kernel.db import DbContext
 from peopleos.kernel.identity.auth import AuthError, load_principal, step_up
-from peopleos.kernel.models.agent_runner import GatewayAgentRunner
-from peopleos.kernel.models.config import load_models_config
-from peopleos.kernel.models.fake import FakeProvider
-from peopleos.kernel.models.gateway import build_gateway
-from peopleos.kernel.pdp.governance import Governance
 from peopleos.kernel.pii.patterns import verhoeff_valid
 
 pytestmark = pytest.mark.db
 WORKFLOW = "onboarding.v1"
-
-
-class RoutingFake(FakeProvider):
-    """Answers by the shape of the masked payload, so every agent gets a plausible scripted reply."""
-
-    def chat(self, model, request):
-        try:
-            payload = json.loads(request.messages[-1].content)
-        except ValueError:
-            payload = {}
-        if not isinstance(payload, dict):
-            payload = {}
-        if "documents" in payload:
-            ok = bool(payload.get("all_checks_passed")) and not payload.get("missing")
-            self.default = {
-                "decision": "accept" if ok else "needs_human",
-                "issues": [] if ok else ["code flagged an issue"],
-                "confidence": 0.93,
-                "reasoning": "scripted",
-            }
-        elif "start_date" in payload:
-            self.default = {
-                "note": f"Welcome to the {payload.get('team')} team. See you on {payload.get('start_date')}.",
-                "confidence": 0.9,
-                "reasoning": "scripted",
-            }
-        elif "reply" in payload:
-            self.default = {
-                "sentiment": "positive",
-                "themes": ["team", "tooling"],
-                "follow_up": False,
-                "confidence": 0.9,
-                "reasoning": "scripted",
-            }
-        else:
-            self.default = {"confidence": 0.2}
-        return super().chat(model, request)
-
-
-# ---- fixtures --------------------------------------------------------------------------------
-@pytest.fixture(scope="module")
-def onboarding(kernel, settings, envelope, mocks_client):
-    """Real gateway over scripted providers, a controllable clock; restored afterwards."""
-    cfg = load_models_config().model_copy(deep=True)
-    fakes: dict[str, Any] = {
-        name: RoutingFake(name, p, installed=["qwen2.5:1.5b"] if name == "ollama" else None)
-        for name, p in cfg.providers.items()
-    }
-    gw = build_gateway(
-        settings,
-        Governance.load(),
-        providers=fakes,
-        envelope=envelope,
-        config=cfg,
-        hardware_profile="ram_4gb",
-    )
-    saved = (kernel.engine.agent_runner, kernel.engine.clock, kernel.tasks.clock)
-    clock = Clock(scale=1)
-    kernel.engine.agent_runner = GatewayAgentRunner(gw)
-    kernel.engine.clock = clock
-    kernel.tasks.clock = clock
-    mocks_client.post("/_reset")
-    yield SimpleNamespace(gw=gw, fakes=fakes, clock=clock)
-    with kernel.db.tx(ctx=DbContext.system()) as conn:  # leave nothing for later modules' timers
-        conn.execute(
-            """update step_run set state = 'skipped', ended_at = now()
-                where state in ('queued','waiting','human','claimed','paused')
-                  and run_id in (select run_id from workflow_run where workflow_id = %s and state in ('running','waiting','paused'))""",
-            (WORKFLOW,),
-        )
-        conn.execute(
-            "update workflow_run set state = 'cancelled', ended_at = now() where workflow_id = %s and state in ('running','waiting','paused')",
-            (WORKFLOW,),
-        )
-    kernel.engine.agent_runner, kernel.engine.clock, kernel.tasks.clock = saved
 
 
 @pytest.fixture(scope="module")
@@ -207,7 +125,7 @@ def _drive(kernel, clock, rounds: int = 6, step: str = "PT20S") -> None:
 
 # ---- 1. the full journey: two light human touches, no back office --------------------------
 def test_full_journey_has_no_back_office_touch(
-    kernel, client, settings, people, onboarding, mocks_client
+    kernel, client, settings, people, scripted, mocks_client
 ):
     kavya_h = _login(client, "kavya.iyer@tbo.example", settings)
     priya = people["priya.sharma"]
@@ -295,7 +213,7 @@ def test_full_journey_has_no_back_office_touch(
     st = _status(kernel, run_id)
     assert st.step("day30_wait")["state"] == "waiting", _steps(st)
 
-    onboarding.clock.advance("P30D")
+    scripted.clock.advance("P30D")
     kernel.engine.run_until_idle()
     st = _status(kernel, run_id)
     assert st.step("checkin_wait")["state"] == "waiting", _steps(st)
@@ -355,7 +273,7 @@ def test_full_journey_has_no_back_office_touch(
 
 # ---- 2. a non-standard asset is a reserved exception for the policy owner --------------------
 def test_nonstandard_asset_needs_the_policy_owner_with_step_up(
-    kernel, client, settings, people, onboarding
+    kernel, client, settings, people, scripted
 ):
     kavya_h = _login(client, "kavya.iyer@tbo.example", settings)
     karan = people["karan.malhotra"]
@@ -407,7 +325,7 @@ def test_nonstandard_asset_needs_the_policy_owner_with_step_up(
 
 # ---- 3. chaos: every connector is down; the owners get one task each, retry, and it heals ----
 def test_connector_outage_escalates_then_retries(
-    kernel, client, settings, people, onboarding, mocks_client
+    kernel, client, settings, people, scripted, mocks_client
 ):
     kavya_h = _login(client, "kavya.iyer@tbo.example", settings)
     asha = people["asha.pillai"]
@@ -424,7 +342,7 @@ def test_connector_outage_escalates_then_retries(
     assert r.status_code == 200, r.text
     mocks_client.post("/_faults", json={"rate": 1.0, "modes": ["500"]})
     try:
-        _drive(kernel, onboarding.clock)
+        _drive(kernel, scripted.clock)
     finally:
         mocks_client.post("/_faults", json={"rate": 0.0})
     st = _status(kernel, run_id)
@@ -448,7 +366,7 @@ def test_connector_outage_escalates_then_retries(
         for t in tasks:
             owner = load_principal(conn, t["assignee_user_id"])
             kernel.tasks.resolve(conn, t["task_id"], owner, "retry", "vendor back")
-    _drive(kernel, onboarding.clock, rounds=2)
+    _drive(kernel, scripted.clock, rounds=2)
     st = _status(kernel, run_id)
     for sid in ("allocate_laptop", "create_account", "issue_card", "setup_payroll"):
         assert st.step(sid)["state"] == "done", _steps(st)
@@ -459,7 +377,7 @@ def test_connector_outage_escalates_then_retries(
 
 
 # ---- 4. the HTTP surface enforces who may do what ---------------------------------------------
-def test_api_guards(client, settings, people, onboarding):
+def test_api_guards(client, settings, people, scripted):
     ravi_h = _login(client, "ravi.nair@tbo.example", settings)
     priya_h = _login(client, "priya.sharma@tbo.example", settings)
     priya = people["priya.sharma"]
