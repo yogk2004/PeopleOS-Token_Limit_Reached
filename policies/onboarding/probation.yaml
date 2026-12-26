@@ -1,0 +1,17 @@
+rule: onboarding.probation
+version: "1.0.0"
+owner: hr_head
+source: "Company Onboarding Policy 2026.1; Hierarchy bands probation_days."
+needs_legal_confirmation: false
+description: Probation end date and the review reminder date.
+inputs:
+  join_date: date
+  probation_days: integer
+steps:
+  - set: probation_end = add_days(join_date, probation_days)
+  - set: review_due = add_working_days(probation_end, -10)
+outputs: [probation_end, review_due]
+tests:
+  - name: ninety-day probation
+    inputs: { join_date: 2026-01-05, probation_days: 90 }
+    expect: { probation_end: "2026-04-05" }

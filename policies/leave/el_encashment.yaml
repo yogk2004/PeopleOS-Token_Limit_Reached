@@ -1,0 +1,27 @@
+rule: leave.el_encashment
+version: "1.0.0"
+owner: hr_head
+source: "Company Leave Policy 2026.1 clause 5; Factories Act 1948 s.79(11) for factory workers; state Shops Acts vary."
+needs_legal_confirmation: true
+description: Earned-leave encashment at exit, capped by the band's encashment maximum, paid at basic / 30 per day (synthetic policy choice; some employers use /26).
+inputs:
+  el_balance_days: number
+  encashment_max_days: number
+  monthly_basic_inr: number
+steps:
+  - set: encashable_days = max(0, min(el_balance_days, encashment_max_days))
+  - set: per_day_basic = monthly_basic_inr / 30
+  - set: amount_inr = round_inr(per_day_basic * encashable_days)
+  - set: lapsed_days = max(0, el_balance_days - encashable_days)
+outputs: [encashable_days, amount_inr, lapsed_days]
+flags:
+  - when: lapsed_days > 0
+    kind: info
+    text: "Balance above the encashment cap lapses; tell the employee before the last working day."
+tests:
+  - name: balance under the cap is paid in full
+    inputs: { el_balance_days: 12.5, encashment_max_days: 30, monthly_basic_inr: 60000 }
+    expect: { encashable_days: 12.5, amount_inr: 25000, lapsed_days: 0 }
+  - name: balance over the cap lapses
+    inputs: { el_balance_days: 40, encashment_max_days: 30, monthly_basic_inr: 60000 }
+    expect: { encashable_days: 30, amount_inr: 60000, lapsed_days: 10 }

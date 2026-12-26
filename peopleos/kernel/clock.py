@@ -39,6 +39,12 @@ class Clock:
     def now(self) -> datetime:
         return datetime.now(UTC)
 
+    def scaled(self, duration: timedelta | str) -> timedelta:
+        """A duration as it elapses on this clock (durations shrink at demo speed; dates never do)."""
+        if isinstance(duration, str):
+            duration = parse_duration(duration)
+        return duration / self.scale
+
     def after(self, duration: timedelta | str) -> datetime:
         """Absolute time at which a *scaled* duration elapses (demo-friendly timers)."""
         if isinstance(duration, str):

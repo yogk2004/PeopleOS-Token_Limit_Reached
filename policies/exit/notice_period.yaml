@@ -1,0 +1,37 @@
+rule: exit.notice_period
+version: "1.0.0"
+owner: hr_head
+source: "Company Exit Policy 2026.1 clauses 2.1-2.3; Industrial Employment (Standing Orders) Act model orders for notice; state Shops and Establishments Acts vary."
+needs_legal_confirmation: true
+description: Notice days by band (probation 15), earliest last working day moved to the next working day, and the shortfall buyout at monthly gross / 30.
+inputs:
+  band_key: string
+  on_probation: boolean
+  resignation_date: date
+  requested_last_working_day: date?
+  monthly_gross_inr: number
+steps:
+  - set: 'band_notice = {"B1": 30, "B2": 30, "B3": 60, "B4": 60, "B5": 90}[band_key]'
+  - set: notice_days = 15 if on_probation else band_notice
+  - set: earliest_lwd_raw = add_days(resignation_date, notice_days)
+  - set: earliest_lwd = next_working_day(earliest_lwd_raw)
+  - set: requested_lwd = requested_last_working_day if requested_last_working_day != None else earliest_lwd
+  - set: shortfall_days = max(0, days_between(requested_lwd, earliest_lwd))
+  - set: per_day_gross = monthly_gross_inr / 30
+  - set: buyout_amount_inr = round_inr(per_day_gross * shortfall_days)
+  - set: early_release_requested = shortfall_days > 0
+outputs: [notice_days, earliest_lwd, requested_lwd, shortfall_days, buyout_amount_inr, early_release_requested]
+flags:
+  - when: early_release_requested
+    kind: reserved_decision
+    text: "Release before the notice ends is a reserved human decision (resignation.accept / exit.release_date.agree)."
+tests:
+  - name: B3 serves sixty days and lands on a working day
+    inputs: { band_key: B3, on_probation: false, resignation_date: 2026-01-05, monthly_gross_inr: 150000 }
+    expect: { notice_days: 60, shortfall_days: 0, buyout_amount_inr: 0, early_release_requested: false }
+  - name: probation is fifteen days regardless of band
+    inputs: { band_key: B5, on_probation: true, resignation_date: 2026-01-05, monthly_gross_inr: 400000 }
+    expect: { notice_days: 15 }
+  - name: shortfall is bought out at gross / 30
+    inputs: { band_key: B1, on_probation: false, resignation_date: 2026-01-05, requested_last_working_day: 2026-01-20, monthly_gross_inr: 60000 }
+    expect: { notice_days: 30, early_release_requested: true }

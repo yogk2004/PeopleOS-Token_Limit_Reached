@@ -1,0 +1,23 @@
+rule: exit.fnf_timeline
+version: "1.0.0"
+owner: finance_controller
+source: "Code on Wages, 2019 s.17(2): wages payable within two working days of removal, dismissal, retrenchment or resignation. Commencement of the Code is partial; state Shops and Establishments Acts and Payment of Wages Act 1936 s.5(2) may apply instead."
+needs_legal_confirmation: true
+description: Plans backwards from the settlement deadline so every clearance has a due date.
+inputs:
+  last_working_day: date
+steps:
+  - set: settlement_due = add_working_days(last_working_day, 2)
+  - set: payroll_review_due = add_working_days(last_working_day, -1)
+  - set: finance_clearance_due = add_working_days(last_working_day, -3)
+  - set: it_admin_clearance_due = last_working_day
+  - set: manager_handover_due = add_working_days(last_working_day, -2)
+  - set: fnf_draft_due = add_working_days(last_working_day, -5)
+outputs: [settlement_due, payroll_review_due, finance_clearance_due, it_admin_clearance_due, manager_handover_due, fnf_draft_due]
+tests:
+  - name: friday LWD settles on tuesday; Holi (Wed 4 March) pushes finance clearance to Monday
+    inputs: { last_working_day: 2026-03-06 }
+    expect: { settlement_due: "2026-03-10", finance_clearance_due: "2026-03-02", manager_handover_due: "2026-03-03" }
+  - name: holiday-free week
+    inputs: { last_working_day: 2026-02-13 }
+    expect: { settlement_due: "2026-02-17", finance_clearance_due: "2026-02-10", fnf_draft_due: "2026-02-06" }

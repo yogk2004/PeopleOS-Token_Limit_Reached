@@ -1,0 +1,74 @@
+# Gratuity: eligibility on ACTUAL continuous service; only the amount is rounded.
+# This file is a draft of the law as rules. It needs legal confirmation before production use.
+rule: statutory.gratuity
+version: "1.1.0"
+owner: hr_head
+source: "Payment of Gratuity Act, 1972 s.4(1)-(3); s.2A continuous service; ceiling notified at INR 20,00,000 (2018). Code on Social Security, 2020 s.53 (fixed-term one-year eligibility) - commencement pending."
+needs_legal_confirmation: true
+description: >
+  Eligibility is tested on continuous service in days, never on a rounded year count. For the
+  amount, a part year of six months or more counts as a full year (s.4(2) explanation). The
+  statutory ceiling applies. Fixed-term employees are eligible after one year under the Code on
+  Social Security, 2020 once in force; until then the flag asks for legal confirmation.
+inputs:
+  join_date: date
+  last_working_day: date
+  last_drawn_basic_da_monthly_inr: number
+  employment_type: string
+steps:
+  - set: service_days = days_between(join_date, last_working_day) + 1
+  - set: completed_years = floor(service_days / 365.25)
+  - set: remainder_days = service_days - completed_years * 365.25
+  - set: permanent_eligible = service_days >= 1826
+  - set: fixed_term_eligible = employment_type == "fixed_term" and service_days >= 365
+  - set: four_240_candidate = completed_years == 4 and remainder_days >= 240 and not permanent_eligible
+  - set: eligible = permanent_eligible or fixed_term_eligible
+  - set: years_for_amount = (completed_years + 1) if remainder_days >= 182.625 else completed_years
+  - set: years_for_amount = max(years_for_amount, 1) if (eligible and employment_type == "fixed_term") else years_for_amount
+  - set: raw_amount = (15 / 26) * last_drawn_basic_da_monthly_inr * years_for_amount if eligible else 0
+  - set: capped_amount = min(raw_amount, 2000000)
+  - set: amount_inr = round_inr(capped_amount)
+  - set: ceiling_applied = raw_amount > 2000000
+outputs: [eligible, service_days, completed_years, years_for_amount, amount_inr, ceiling_applied, four_240_candidate]
+flags:
+  - when: four_240_candidate
+    kind: needs_legal_confirmation
+    text: "Service of 4 years and 240+ days: eligibility rests on case law (Mettur Beardsell Ltd v. Regional Labour Commissioner, Madras HC 1998), not uniformly applied. Confirm with counsel before paying or refusing."
+  - when: fixed_term_eligible and not permanent_eligible
+    kind: needs_legal_confirmation
+    text: "Fixed-term eligibility after one year relies on the Code on Social Security, 2020 s.53, whose commencement date is pending. Confirm with counsel."
+  - when: ceiling_applied
+    kind: info
+    text: "Statutory ceiling of INR 20,00,000 applied; any excess is an ex gratia decision for HR."
+tests:
+  - name: exactly five years is eligible
+    inputs: { join_date: 2021-04-01, last_working_day: 2026-03-31, last_drawn_basic_da_monthly_inr: 60000, employment_type: permanent }
+    expect: { eligible: true, years_for_amount: 5, amount_inr: 173077 }
+    expect_no_flags: true
+  - name: one day short of five years is not eligible
+    inputs: { join_date: 2021-04-01, last_working_day: 2026-03-30, last_drawn_basic_da_monthly_inr: 60000, employment_type: permanent }
+    expect: { eligible: false, amount_inr: 0 }
+    expect_flags: [needs_legal_confirmation]
+  - name: four years and 240 days raises the case-law flag
+    inputs: { join_date: 2021-06-01, last_working_day: 2026-01-30, last_drawn_basic_da_monthly_inr: 60000, employment_type: permanent }
+    expect: { eligible: false, four_240_candidate: true }
+    expect_flags: [needs_legal_confirmation]
+  - name: six months and more rounds the year up for the amount only
+    inputs: { join_date: 2019-01-01, last_working_day: 2025-07-15, last_drawn_basic_da_monthly_inr: 50000, employment_type: permanent }
+    expect: { eligible: true, completed_years: 6, years_for_amount: 7, amount_inr: 201923 }
+  - name: under six months does not round up
+    inputs: { join_date: 2019-01-01, last_working_day: 2025-05-15, last_drawn_basic_da_monthly_inr: 50000, employment_type: permanent }
+    expect: { eligible: true, years_for_amount: 6, amount_inr: 173077 }
+  - name: rounding happens on the amount, half up
+    inputs: { join_date: 2015-01-01, last_working_day: 2025-01-01, last_drawn_basic_da_monthly_inr: 12345, employment_type: permanent }
+    expect: { eligible: true, years_for_amount: 10, amount_inr: 71221 }
+  - name: ceiling applies
+    inputs: { join_date: 1996-01-01, last_working_day: 2026-01-01, last_drawn_basic_da_monthly_inr: 400000, employment_type: permanent }
+    expect: { eligible: true, amount_inr: 2000000, ceiling_applied: true }
+  - name: fixed-term after one year is eligible with a flag
+    inputs: { join_date: 2025-01-01, last_working_day: 2026-01-15, last_drawn_basic_da_monthly_inr: 40000, employment_type: fixed_term }
+    expect: { eligible: true, years_for_amount: 1, amount_inr: 23077 }
+    expect_flags: [needs_legal_confirmation]
+  - name: fixed-term under one year is not eligible
+    inputs: { join_date: 2025-06-01, last_working_day: 2026-01-15, last_drawn_basic_da_monthly_inr: 40000, employment_type: fixed_term }
+    expect: { eligible: false, amount_inr: 0 }

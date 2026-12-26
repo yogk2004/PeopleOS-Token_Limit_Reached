@@ -1,0 +1,35 @@
+rule: leave.entitlement_check
+version: "1.0.0"
+owner: hr_head
+source: "Company Leave Policy 2026.1 clauses 2-4."
+needs_legal_confirmation: false
+description: Does a leave request fit the balance and the notice rules; anything over entitlement is a policy exception (reserved).
+inputs:
+  leave_type: string
+  days_requested: number
+  balance_days: number
+  from_date: date
+  submitted_on: date
+  working_days_requested: integer
+steps:
+  - set: lead_days = days_between(submitted_on, from_date)
+  - set: over_entitlement = days_requested > balance_days
+  - set: short_notice = (leave_type == "EL" and working_days_requested > 3 and lead_days < 7)
+  - set: sick_needs_certificate = leave_type == "SL" and days_requested > 2
+  - set: decision = "exception" if over_entitlement else ("manager_review" if short_notice else "auto_approve_by_rule")
+outputs: [decision, over_entitlement, short_notice, sick_needs_certificate, lead_days]
+flags:
+  - when: over_entitlement
+    kind: reserved_decision
+    text: "Leave over entitlement is a policy exception: reserved for the policy owner."
+tests:
+  - name: within balance and notice is rule-approved
+    inputs: { leave_type: EL, days_requested: 2, balance_days: 10, from_date: 2026-02-20, submitted_on: 2026-02-01, working_days_requested: 2 }
+    expect: { decision: auto_approve_by_rule }
+  - name: over entitlement is an exception
+    inputs: { leave_type: EL, days_requested: 12, balance_days: 10, from_date: 2026-02-20, submitted_on: 2026-02-01, working_days_requested: 10 }
+    expect: { decision: exception, over_entitlement: true }
+    expect_flags: [reserved_decision]
+  - name: long EL at short notice goes to the manager
+    inputs: { leave_type: EL, days_requested: 5, balance_days: 10, from_date: 2026-02-04, submitted_on: 2026-02-01, working_days_requested: 5 }
+    expect: { decision: manager_review, short_notice: true }
