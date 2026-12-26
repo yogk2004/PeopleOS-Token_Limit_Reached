@@ -1,0 +1,9 @@
+workflow: demo.denied
+version: "1.0.0"
+title: An agent skill that declares P3 access is denied by the PDP
+steps:
+  - id: peek
+    type: skill
+    skill: demo.read_aadhaar
+  - id: done
+    type: end

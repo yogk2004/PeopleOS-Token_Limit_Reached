@@ -1,0 +1,24 @@
+skills:
+  - name: it.create_account
+    title: Create IT account
+    action: account.create
+    is_write: true
+    data_classes: [P2]
+    required_scope: account:create
+    agent_account: agent:provisioner
+    connector: it_mock
+    builtin: connector.ensure
+  - name: demo.hello
+    title: Pack-provided python skill
+    action: demo.hello
+    is_write: false
+    data_classes: [P1]
+    python: skills.py:hello
+  - name: demo.read_aadhaar
+    title: A skill that (wrongly) declares a P3 field for an agent
+    action: demo.read_aadhaar
+    is_write: false
+    data_classes: [P3]
+    fields: [person.aadhaar]
+    agent_account: agent:doc_verifier
+    builtin: person.lookup

@@ -1,0 +1,8 @@
+connectors:
+  - name: it_mock
+    kind: mock
+    owner_role: it_owner
+    description: Mock IT account and asset system
+  - name: payroll_mock
+    kind: mock
+    owner_role: finance_owner

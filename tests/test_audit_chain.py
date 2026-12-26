@@ -43,23 +43,20 @@ def test_trigger_blocks_even_the_superuser(db, seeded):
 
 
 @pytest.mark.governance
-def test_tampering_is_detected(db, seeded):
-    """Scenario 6: a DBA disables the trigger and edits a row; the verifier reports that row."""
-    with db.tx(admin=True) as conn:
-        for i in range(2):
-            append(conn, AuditEvent(actor_type="system", actor_id="t", action=f"tamper.setup.{i}"))
-        target = conn.execute(
-            "select seq from audit_event order by seq desc limit 1 offset 1"
-        ).fetchone()["seq"]
-    with db.tx(admin=True) as conn:
-        conn.execute("alter table audit_event disable trigger audit_event_append_only")
-        conn.execute(
-            "update audit_event set reasoning = 'quietly edited' where seq = %s", (target,)
-        )
-        conn.execute("alter table audit_event enable trigger audit_event_append_only")
-        res = verify(conn)
-        assert not res.ok and res.first_bad_seq == target
-        # repair for later tests: restore the original content is impossible without the plaintext,
-        # so we re-append a note and re-verify from the next row to show partial verification works
-        res2 = verify(conn, start_seq=target + 1)
-        assert res2.ok
+def test_tampering_is_detected(conn):
+    """Scenario 6: a DBA disables the trigger and edits a row; the verifier reports that row.
+
+    Runs inside a rolled-back transaction so the shared test database keeps an intact chain."""
+    for i in range(2):
+        append(conn, AuditEvent(actor_type="system", actor_id="t", action=f"tamper.setup.{i}"))
+    target = conn.execute(
+        "select seq from audit_event order by seq desc limit 1 offset 1"
+    ).fetchone()["seq"]
+    conn.execute("alter table audit_event disable trigger audit_event_append_only")
+    conn.execute("update audit_event set reasoning = 'quietly edited' where seq = %s", (target,))
+    conn.execute("alter table audit_event enable trigger audit_event_append_only")
+    res = verify(conn)
+    assert not res.ok and res.first_bad_seq == target
+    # partial verification from the next row still works
+    res2 = verify(conn, start_seq=target + 1)
+    assert res2.ok

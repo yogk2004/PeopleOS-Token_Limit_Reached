@@ -1,0 +1,30 @@
+workflow: demo.provision
+version: "1.0.0"
+title: Provision an IT account
+trigger:
+  event: demo.hired
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+steps:
+  - id: lookup
+    type: skill
+    skill: person.lookup
+  - id: create_account
+    type: skill
+    skill: it.create_account
+    params:
+      connector: it_mock
+      resource: it/accounts
+      key: "{{ subject.emp_id }}"
+      payload: { name_token: "{{ subject.name_token }}", email: "{{ subject.email }}" }
+    on_error: { retry: 2, backoff: PT1S, then: human_task }
+  - id: hello
+    type: skill
+    skill: demo.hello
+    params: { name: "{{ subject.name_token }}" }
+  - id: notify
+    type: skill
+    skill: notify.send
+    params: { to: subject, title: "Welcome", body: "Your account is ready." }
+  - id: done
+    type: end

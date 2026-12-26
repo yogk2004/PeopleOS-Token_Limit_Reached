@@ -1,0 +1,12 @@
+workflow: demo.parent
+version: "1.0.0"
+title: Parent that runs a child workflow
+steps:
+  - id: child
+    type: subflow
+    workflow: demo.child
+  - id: after
+    type: set
+    set: { parent_done: true }
+  - id: done
+    type: end

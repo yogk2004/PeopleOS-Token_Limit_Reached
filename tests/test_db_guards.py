@@ -55,7 +55,14 @@ def test_separation_of_duties(conn):
 
 def test_reserved_action_requires_matching_approval(conn):
     meera = _emp(conn, "meera.rao@tbo.example")
-    ravi = _emp(conn, "ravi.nair@tbo.example")
+    # one of Meera's reports that no other test has resigned (so no reserved action exists yet)
+    ravi = conn.execute(
+        """select e.emp_id from employment e
+            where e.valid_to is null and e.status = 'active' and e.manager_emp_id = %s
+              and not exists (select 1 from reserved_action r where r.subject_id = e.emp_id)
+            order by e.emp_id limit 1""",
+        (meera,),
+    ).fetchone()["emp_id"]
     conn.execute(
         "insert into human_task(task_id, kind, decision_id, status, subject_user_id) values ('T-ra', 'approval', 'resignation.accept', 'open', %s)",
         (ravi,),
@@ -154,7 +161,10 @@ def test_rls_employee_sees_only_self(db, seeded):
     with db.tx(ravi) as c:
         rows = c.execute("select person_id from person").fetchall()
         assert len(rows) == 1
-        assert c.execute("select count(*) as n from employment").fetchone()["n"] == 1
+        assert (
+            c.execute("select count(*) as n from employment where valid_to is null").fetchone()["n"]
+            == 1
+        )
         assert c.execute("select count(*) as n from vault.complaint").fetchone()["n"] == 0
 
 
@@ -166,7 +176,10 @@ def test_rls_manager_sees_direct_reports(db, seeded):
             (meera.emp_id, meera.emp_id),
         ).fetchone()["n"]
     with db.tx(meera) as c:
-        assert c.execute("select count(*) as n from employment").fetchone()["n"] == expected
+        assert (
+            c.execute("select count(*) as n from employment where valid_to is null").fetchone()["n"]
+            == expected
+        )
         assert expected >= 4
 
 

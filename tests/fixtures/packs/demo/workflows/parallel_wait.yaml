@@ -1,0 +1,30 @@
+workflow: demo.parallel_wait
+version: "1.0.0"
+title: Parallel branches then wait for documents
+steps:
+  - id: fanout
+    type: parallel
+    branches:
+      - id: a
+        steps:
+          - id: a1
+            type: set
+            set: { a_done: true }
+      - id: b
+        steps:
+          - id: b1
+            type: rule
+            rule: onboarding.probation
+            inputs: { join_date: "2026-01-05", probation_days: 90 }
+          - id: b2
+            type: skill
+            skill: demo.hello
+            params: { name: "branch-b" }
+  - id: docs
+    type: wait
+    until_event: demo.docs
+    timeout: P2D
+    on_timeout: human_task
+    human_touch_kind: candidate
+  - id: done
+    type: end

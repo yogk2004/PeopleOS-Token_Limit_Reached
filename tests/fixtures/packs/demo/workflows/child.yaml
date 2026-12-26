@@ -1,0 +1,9 @@
+workflow: demo.child
+version: "1.0.0"
+title: Child workflow
+steps:
+  - id: c1
+    type: set
+    set: { child_done: true }
+  - id: done
+    type: end

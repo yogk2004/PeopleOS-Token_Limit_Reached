@@ -1,0 +1,170 @@
+"""Human tasks: approver resolution from the org chart and the decision rules."""
+
+from __future__ import annotations
+
+import pytest
+
+from peopleos.kernel.db import DbContext
+from peopleos.kernel.errors import PolicyDenied
+from peopleos.kernel.identity.auth import step_up
+from peopleos.kernel.pdp import PolicyRequest
+from peopleos.kernel.principal import Principal
+from peopleos.kernel.tasks import ApproverResolver, TaskError
+
+pytestmark = pytest.mark.db
+
+
+@pytest.fixture
+def sysconn(kernel):
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        with conn.transaction(force_rollback=True):
+            yield conn
+
+
+def test_resolver_uses_org_chart(kernel, sysconn, people):
+    r = ApproverResolver(kernel.company)
+    ravi, meera, neha, kavya, nisha = (
+        people[x] for x in ("ravi.nair", "meera.rao", "neha.kapoor", "kavya.iyer", "nisha.verma")
+    )
+    chain = r.resolve(
+        sysconn,
+        ["reporting_manager", "hr_bp"],
+        subject_emp_id=ravi.emp_id,
+        subject_user_id=ravi.user_id,
+        requester_user_id=ravi.user_id,
+    )
+    assert [a.user_id for a in chain] == [meera.user_id, neha.user_id]
+    chain2 = r.resolve(sysconn, ["finance_controller", "hr_head"], subject_emp_id=ravi.emp_id)
+    assert [a.user_id for a in chain2] == [nisha.user_id, kavya.user_id]
+    pooja = people["pooja.desai"]
+    sales = r.resolve(sysconn, ["hr_bp"], subject_emp_id=pooja.emp_id)
+    assert sales[0].user_id == people["farhan.ali"].user_id, "sales has its own HR business partner"
+
+
+def test_resolver_keeps_requester_subject_and_approver_distinct(kernel, sysconn, people):
+    r = ApproverResolver(kernel.company)
+    meera, suresh = people["meera.rao"], people["suresh.iyengar"]
+    # Meera resigns: her reporting manager is Suresh; if Suresh were also the requester the chain must move up
+    chain = r.resolve(
+        sysconn,
+        ["reporting_manager"],
+        subject_emp_id=meera.emp_id,
+        subject_user_id=meera.user_id,
+        requester_user_id=suresh.user_id,
+    )
+    assert chain[0].user_id not in (meera.user_id, suresh.user_id)
+    # the Head of HR cannot approve her own matter: falls through to the CEO
+    kavya = people["kavya.iyer"]
+    chain2 = r.resolve(
+        sysconn,
+        ["hr_head"],
+        subject_emp_id=kavya.emp_id,
+        subject_user_id=kavya.user_id,
+        requester_user_id=kavya.user_id,
+    )
+    assert chain2[0].user_id == people["anand.krishnan"].user_id
+
+
+def test_policy_owner_resolves_by_domain(kernel, sysconn, people):
+    r = ApproverResolver(kernel.company)
+    ravi = people["ravi.nair"]
+    asset = r.resolve(
+        sysconn,
+        ["policy_owner"],
+        subject_emp_id=ravi.emp_id,
+        context={"action": "asset.nonstandard"},
+    )
+    wfh = r.resolve(
+        sysconn, ["policy_owner"], subject_emp_id=ravi.emp_id, context={"action": "wfh.over_limit"}
+    )
+    assert asset[0].user_id == people["dev.khanna"].user_id
+    assert wfh[0].user_id == people["meera.rao"].user_id
+
+
+def test_two_person_parallel_decision_needs_two_distinct_humans(kernel, sysconn, settings, people):
+    ravi, nisha, kavya = people["ravi.nair"], people["nisha.verma"], people["kavya.iyer"]
+    d = kernel.pdp.decide(
+        sysconn, PolicyRequest(Principal.system(), action="fnf.release", is_write=True)
+    )
+    task = kernel.tasks.create(
+        sysconn,
+        kind="approval",
+        title="Release F&F",
+        action="fnf.release",
+        decision=d,
+        mode="parallel",
+        subject_type="employee",
+        subject_id=ravi.emp_id,
+        subject_emp_id=ravi.emp_id,
+        subject_user_id=ravi.user_id,
+    )
+    assert task["approvals_needed"] == 2 and task["mode"] == "parallel"
+    tok, _ = step_up(sysconn, nisha, settings.demo_password, task["task_id"])
+    t = kernel.tasks.decide(sysconn, task["task_id"], nisha, "approved", step_up_token_id=tok)
+    assert t["status"] == "open" and t["approvals_done"] == 1
+    tok_again, _ = step_up(sysconn, nisha, settings.demo_password, task["task_id"])
+    with pytest.raises(PolicyDenied):
+        kernel.tasks.decide(sysconn, task["task_id"], nisha, "approved", step_up_token_id=tok_again)
+    tok2, _ = step_up(sysconn, kavya, settings.demo_password, task["task_id"])
+    t = kernel.tasks.decide(sysconn, task["task_id"], kavya, "approved", step_up_token_id=tok2)
+    assert (
+        t["status"] == "approved"
+        and t["approvals_done"] == 2
+        and t["decided_by_user_id"] == kavya.user_id
+    )
+
+
+def test_assigning_a_task_to_an_agent_is_impossible(kernel, sysconn, people):
+    with pytest.raises(TaskError):
+        kernel.tasks.create(
+            sysconn, kind="review", title="x", assignee_user_ids=["agent:concierge"]
+        )
+
+
+def test_delegation_to_agent_is_refused_and_to_human_moves_the_task(kernel, sysconn, people):
+    ravi, meera, suresh = people["ravi.nair"], people["meera.rao"], people["suresh.iyengar"]
+    task = kernel.tasks.create(
+        sysconn,
+        kind="review",
+        title="Confirm day-1 plan",
+        chain_roles=["reporting_manager"],
+        subject_type="employee",
+        subject_id=ravi.emp_id,
+        subject_emp_id=ravi.emp_id,
+        subject_user_id=ravi.user_id,
+        step_up_required=False,
+    )
+    assert task["assignee_user_id"] == meera.user_id
+    with pytest.raises(PolicyDenied):
+        kernel.tasks.delegate(sysconn, task["task_id"], meera, "agent:concierge")
+    with pytest.raises(PolicyDenied):
+        kernel.tasks.delegate(sysconn, task["task_id"], meera, ravi.user_id)  # the subject
+    moved = kernel.tasks.delegate(sysconn, task["task_id"], meera, suresh.user_id, "on leave")
+    assert moved["assignee_user_id"] == suresh.user_id
+    with pytest.raises(PolicyDenied):
+        kernel.tasks.decide(sysconn, task["task_id"], meera, "approved")
+    done = kernel.tasks.decide(sysconn, task["task_id"], suresh, "approved", "looks good")
+    assert done["status"] == "approved"
+
+
+def test_inbox_lists_tasks_for_the_named_person_only(kernel, sysconn, people):
+    ravi, meera, asha = people["ravi.nair"], people["meera.rao"], people["asha.pillai"]
+    task = kernel.tasks.create(
+        sysconn,
+        kind="review",
+        title="Inbox test",
+        chain_roles=["reporting_manager"],
+        subject_type="employee",
+        subject_id=ravi.emp_id,
+        subject_emp_id=ravi.emp_id,
+        subject_user_id=ravi.user_id,
+        step_up_required=False,
+    )
+    ids_meera = {t["task_id"] for t in kernel.tasks.inbox(sysconn, meera)}
+    ids_asha = {t["task_id"] for t in kernel.tasks.inbox(sysconn, asha)}
+    assert task["task_id"] in ids_meera and task["task_id"] not in ids_asha
+    notes = sysconn.execute(
+        "select user_id, body from notification where user_id = %s order by id desc limit 1",
+        (meera.user_id,),
+    ).fetchone()
+    assert notes is not None and "named reporting manager" in notes["body"]

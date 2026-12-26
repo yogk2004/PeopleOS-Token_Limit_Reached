@@ -87,3 +87,55 @@ def conn(db, seeded):
     with db.admin_pool.connection() as c:
         with c.transaction(force_rollback=True):
             yield c
+
+
+# ---- Phase 2: kernel with the fixture pack and in-process mocks ------------------------------
+FIXTURE_PACKS = __import__("pathlib").Path(__file__).parent / "fixtures" / "packs"
+
+
+@pytest.fixture(scope="session")
+def mocks_client():
+    from starlette.testclient import TestClient
+
+    from mocks.app import app
+
+    return TestClient(app)
+
+
+@pytest.fixture(scope="session")
+def kernel(db, seeded, settings, mocks_client):
+    from peopleos.kernel.bootstrap import build_kernel, set_kernel
+    from peopleos.kernel.clock import Clock
+
+    k = build_kernel(
+        db=db,
+        settings=settings,
+        pack_roots=[FIXTURE_PACKS],
+        http_client=mocks_client,
+        worker_id="test-worker",
+    )
+    fast = Clock(scale=1_000_000)  # timers fire immediately; calendar rules are unaffected
+    k.engine.clock = fast
+    k.tasks.clock = fast
+    set_kernel(k)
+    yield k
+    set_kernel(None)
+
+
+@pytest.fixture
+def people(kernel):
+    """Load demo principals by email: people['kavya.iyer'] etc."""
+    from peopleos.kernel.db import DbContext
+    from peopleos.kernel.identity.auth import load_principal
+
+    class _People:
+        def __getitem__(self, handle: str):
+            email = handle if "@" in handle else f"{handle}@tbo.example"
+            with kernel.db.tx(ctx=DbContext.system()) as conn:
+                row = conn.execute(
+                    "select user_id from user_account where lower(email) = lower(%s)", (email,)
+                ).fetchone()
+                assert row is not None, f"no account for {email}"
+                return load_principal(conn, row["user_id"])
+
+    return _People()

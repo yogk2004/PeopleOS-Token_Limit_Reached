@@ -1,0 +1,11 @@
+workflow: demo.agent
+version: "1.0.0"
+title: Agent step with confidence gate
+steps:
+  - id: verify
+    type: agent
+    agent: doc_verifier
+    confidence_threshold: 0.85
+    review_roles: [hr_bp]
+  - id: done
+    type: end

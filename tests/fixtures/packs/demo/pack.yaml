@@ -1,0 +1,5 @@
+pack: demo
+version: "0.1.0"
+title: Engine test pack
+description: Small workflows that exercise every step type and every governance path.
+owner_role: hr_head

@@ -1,0 +1,31 @@
+workflow: demo.resignation
+version: "1.0.0"
+title: Resignation with a reserved acceptance
+steps:
+  - id: notice
+    type: rule
+    rule: exit.notice_period
+    inputs:
+      band_key: "{{ subject.band_key }}"
+      on_probation: false
+      resignation_date: "{{ inputs.resignation_date }}"
+      monthly_gross_inr: 100000
+  - id: accept
+    type: human_task
+    title: Accept resignation
+    action: resignation.accept
+    evidence: { notice_days: "{{ steps.notice.notice_days }}", earliest_lwd: "{{ steps.notice.earliest_lwd }}" }
+    on_reject: withdrawn
+  - id: apply
+    type: skill
+    skill: employment.update
+    params:
+      status: on_notice
+      fields: { resignation_date: "{{ inputs.resignation_date }}", last_working_day: "{{ steps.notice.earliest_lwd }}" }
+      reason: resignation accepted
+  - id: done
+    type: end
+  - id: withdrawn
+    type: skill
+    skill: record.note
+    params: { action: resignation.withdrawn, text: "Resignation not accepted." }

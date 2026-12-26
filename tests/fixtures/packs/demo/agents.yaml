@@ -1,0 +1,7 @@
+agents:
+  - name: doc_verifier
+    account: agent:doc_verifier
+    title: Document verifier
+    tier: T1
+    confidence_threshold: 0.85
+    data_classes: [P1, P2]
