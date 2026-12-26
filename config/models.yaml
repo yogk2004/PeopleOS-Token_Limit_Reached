@@ -1,0 +1,152 @@
+# Model gateway configuration. Changing a provider or model is an edit here, never a code change.
+# Docs: docs/MODELS.md. Prices are LIST prices in USD per million tokens, entered on the date in
+# price_table_version; the cost ledger stores the version with every call so re-pricing is auditable.
+price_table_version: "2026-12-A"
+fx_inr_per_usd: 90.0            # input, not measured; update when you re-base the projection
+default_hardware_profile: ram_4gb
+
+providers:
+  ollama:
+    type: ollama
+    base_url_env: OLLAMA_BASE_URL
+    hosting: { region: IN, location: "this laptop (local, no data leaves the machine)", production_ok: true }
+  groq:
+    type: openai_compatible
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    hosting: { region: US, location: "Groq cloud (US data centres)", tier: free, production_ok: false,
+               note: "free tier; not India-hosted; synthetic data only" }
+  gemini:
+    type: gemini
+    base_url: https://generativelanguage.googleapis.com/v1beta
+    api_key_env: GEMINI_API_KEY
+    api_key_env_fallback: GEMINI_API_KEY_2
+    hosting: { region: GLOBAL, location: "Google AI Studio free tier (no region guarantee)", tier: free,
+               production_ok: false,
+               note: "unpaid tier may use prompts to improve Google products: synthetic data only" }
+  custom:
+    type: openai_compatible
+    base_url_env: CUSTOM_LLM_BASE_URL
+    api_key_env: CUSTOM_LLM_API_KEY
+    hosting: { region: UNKNOWN, location: "your OpenAI-compatible endpoint (set region here)", production_ok: false }
+
+models:
+  # ---- local open-weight (Ollama) ----
+  qwen2.5-1.5b-local:
+    provider: ollama
+    name: qwen2.5:1.5b
+    params_b: 1.5
+    quantisation: Q4_K_M
+    context_window: 32768
+    max_tokens: 600
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.0, out: 0.0 }
+    compute_inr_per_second: 0.0008      # laptop power + amortisation estimate (docs/MODELS.md)
+    licence: Apache-2.0                 # Qwen2.5 1.5B model card (Apache-2.0; 3B and 72B differ)
+    licence_verified_on: "2026-12-26"
+    allowed_data_classes: [P0, P1, P2]
+  qwen2.5-7b-local:
+    provider: ollama
+    name: qwen2.5:7b
+    params_b: 7
+    quantisation: Q4_K_M
+    context_window: 32768
+    max_tokens: 800
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.0, out: 0.0 }
+    compute_inr_per_second: 0.0012
+    licence: Apache-2.0
+    licence_verified_on: "2026-12-26"
+    allowed_data_classes: [P0, P1, P2]
+  qwen2.5-14b-local:
+    provider: ollama
+    name: qwen2.5:14b
+    params_b: 14
+    quantisation: Q4_K_M
+    context_window: 32768
+    max_tokens: 800
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.0, out: 0.0 }
+    compute_inr_per_second: 0.0020
+    licence: Apache-2.0
+    licence_verified_on: "2026-12-26"
+    allowed_data_classes: [P0, P1, P2]
+  # ---- hosted (free tiers; demo-only) ----
+  llama-3.1-8b-groq:
+    provider: groq
+    name: llama-3.1-8b-instant
+    context_window: 131072
+    max_tokens: 600
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.05, out: 0.08 }
+    free_credit_balance_usd: 0.0        # free tier is rate-limited, not credit-based
+    licence: "Llama 3.1 Community License"
+    allowed_data_classes: [P0, P1, P2]
+  llama-3.3-70b-groq:
+    provider: groq
+    name: llama-3.3-70b-versatile
+    context_window: 131072
+    max_tokens: 800
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.59, out: 0.79 }
+    licence: "Llama 3.3 Community License"
+    allowed_data_classes: [P0, P1, P2]
+  gemini-2.5-flash-lite:
+    provider: gemini
+    name: gemini-2.5-flash-lite
+    context_window: 1048576
+    max_tokens: 800
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.10, out: 0.40 }
+    licence: "Google Gemini API Terms"
+    allowed_data_classes: [P0, P1, P2]
+  gemini-2.5-flash:
+    provider: gemini
+    name: gemini-2.5-flash
+    context_window: 1048576
+    max_tokens: 1000
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.30, out: 2.50 }
+    licence: "Google Gemini API Terms"
+    allowed_data_classes: [P0, P1, P2]
+  gemini-2.5-pro:
+    provider: gemini
+    name: gemini-2.5-pro
+    context_window: 1048576
+    max_tokens: 1200
+    temperature: 0.1
+    price_usd_per_mtok: { in: 1.25, out: 10.00 }
+    licence: "Google Gemini API Terms"
+    allowed_data_classes: [P0, P1, P2]
+
+# Tiers. T0 is code (no model). The hardware profile decides which local model fills T1.
+tiers:
+  T1:
+    description: "small model: extraction, classification, short drafts, grounded answers"
+    primary: "@profile.local_t1"          # resolved from config/hardware_profiles.yaml
+    failover: [llama-3.1-8b-groq, gemini-2.5-flash-lite]
+    min_confidence: 0.85
+  T2:
+    description: "mid model: retry after a T1 miss with more context"
+    primary: llama-3.3-70b-groq
+    failover: [gemini-2.5-flash]
+    min_confidence: 0.75
+  T3:
+    description: "frontier: rare multi-document conflict reasoning, only when budget remains"
+    primary: gemini-2.5-pro
+    failover: []
+    allowed_task_classes: [complex]
+
+embeddings:
+  model: BAAI/bge-small-en-v1.5        # FastEmbed (ONNX, CPU), 384 dimensions, MIT
+  dimensions: 384
+  compute_inr_per_second: 0.0003
+
+budgets:
+  default_run_budget_inr: 3.00
+  per_call_max_tokens_hard_cap: 1500
+
+egress:
+  region_allow_production: [IN]
+  log_masked_payloads: true
+  never_send: [AADHAAR, PAN, BANK, PHONE_IN, ADDRESS, DOB, SALARY, HEALTH, COMPLAINT, ID_LAST4, DOCUMENT_IMAGE]

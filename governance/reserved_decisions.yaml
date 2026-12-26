@@ -1,0 +1,66 @@
+# Reserved-decision registry. HR-owned configuration; changes need a second approver.
+# `floor: true` entries are the brief's minimum set: they can be tightened, never removed or weakened.
+# An agent can never complete any action listed here. The kernel enforces this in three layers.
+version: 1
+decisions:
+  - id: resignation.accept
+    floor: true
+    title: Accepting a resignation, agreeing a release date or a notice-period buyout
+    actions: [resignation.accept, exit.release_date.agree, exit.notice_buyout.agree]
+    approver: { chain: [reporting_manager, hr_bp], mode: sequential }
+    evidence_required: [notice_calc, leave_balance, handover_status]
+    sla: { remind: PT24H, escalate_after: PT48H, escalate_to: hr_head, auto_approve: never }
+    step_up_auth: true
+  - id: hiring.final
+    floor: true
+    title: Final hiring decision, offer approval and compensation
+    actions: [hiring.reject, hiring.select, offer.approve, offer.compensation.set]
+    approver: { chain: [hiring_manager, hr_head], mode: sequential }
+    evidence_required: [ranking_explanation]
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: hr_head, auto_approve: never }
+    step_up_auth: true
+  - id: people.disciplinary
+    floor: true
+    title: Termination, disciplinary action, performance improvement plan
+    actions: [employment.terminate, people.disciplinary.action, people.pip.start]
+    approver: { chain: [hr_head, compliance_lead], mode: sequential }
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: ceo, auto_approve: never }
+    step_up_auth: true
+  - id: comp.change
+    floor: true
+    title: Salary, grade or role change
+    actions: [comp.salary.change, comp.grade.change, comp.role.change]
+    approver: { chain: [reporting_manager, hr_head], mode: sequential }
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: ceo, auto_approve: never }
+    step_up_auth: true
+  - id: policy.exception
+    floor: true
+    title: Any exception to a policy rule
+    actions: [asset.nonstandard, leave.over_entitlement, wfh.over_limit, "*.exception"]
+    approver: { by_policy_owner: true }
+    sla: { remind: PT12H, escalate_after: PT24H, escalate_to: hr_head, auto_approve: never }
+    step_up_auth: true
+  - id: complaint.route_only
+    floor: true
+    title: "POSH, grievance, whistleblower: route only, never decide, never sent to a model"
+    actions: [complaint.decide]
+    approver: { chain: [icc_officer], mode: sequential }
+    model_blind: true
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: icc_officer, auto_approve: never }
+    step_up_auth: true
+  - id: statutory.signoff
+    floor: true
+    title: Sign-off on statutory filings, payroll runs and final-settlement release
+    actions: [payroll.run.signoff, statutory.filing.signoff, fnf.release]
+    approver: { chain: [finance_controller, hr_head], mode: sequential }
+    evidence_required: [fnf_draft]
+    sla: { remind: PT12H, escalate_after: PT24H, escalate_to: ceo, auto_approve: never }
+    step_up_auth: true
+  # ---- custom entries HR added from the console (floor: false can be removed by HR) ----
+  - id: relocation.allowance
+    floor: false
+    title: Relocation allowance above the standard grant
+    actions: [relocation.allowance.approve]
+    approver: { chain: [reporting_manager, finance_controller], mode: parallel }
+    sla: { remind: PT24H, escalate_after: PT72H, escalate_to: hr_head, auto_approve: never }
+    step_up_auth: true

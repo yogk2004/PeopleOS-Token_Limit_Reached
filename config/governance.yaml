@@ -1,0 +1,128 @@
+# Access matrix: roles x data classes x actions. Enforced by Postgres row-level security (rows) and
+# the API masking layer (fields). The "Access and Visibility" page renders this file.
+schema_version: 1
+
+data_classes:
+  P0: { name: Public,    examples: [policy text, job titles],                         to_model: allowed }
+  P1: { name: Internal,  examples: [org unit, ticket text without names],              to_model: allowed_minimised }
+  P2: { name: Personal,  examples: [name, employee id, join date, leave dates, city],  to_model: tokenised }
+  P3: { name: Sensitive, examples: [Aadhaar, PAN, bank, phone, address, DOB, exact salary, health, complaints], to_model: never }
+
+# Field classification. Encrypted fields are stored as AES-256-GCM ciphertext; `last4` shows a masked form.
+fields:
+  person.first_name:       { class: P2 }
+  person.last_name:        { class: P2 }
+  person.email:            { class: P2 }
+  person.city:             { class: P2 }
+  person.dob:              { class: P3 }
+  person.phone:            { class: P3, encrypted: true, last4: true }
+  person.address:          { class: P3, encrypted: true }
+  person.aadhaar:          { class: P3, encrypted: true, last4: true }
+  person.pan:              { class: P3, encrypted: true, last4: true }
+  person.bank_account:     { class: P3, encrypted: true, last4: true }
+  person.uan:              { class: P3, encrypted: true, last4: true }
+  employment.title:        { class: P1 }
+  employment.level_key:    { class: P1 }
+  employment.band_key:     { class: P1 }
+  employment.org_unit_id:  { class: P1 }
+  employment.join_date:    { class: P2 }
+  employment.status:       { class: P2 }
+  employment.monthly_gross_inr: { class: P3 }
+  leave_ledger.*:          { class: P2 }
+  asset.*:                 { class: P1 }
+  candidate.resume_text:   { class: P2, untrusted: true }
+  diversity_voluntary.*:   { class: P3, purpose: adverse_impact_report_only }
+  vault.complaint.*:       { class: P3, model_blind: true }
+
+roles:
+  employee:
+    description: Any person with an active account
+    scopes: { own: true, reports: false, unit: false, all: false }
+    data: { P0: [read], P1: [read], P2: [read, request_correction], P3: [read_masked] }
+    actions: [chat, request_leave, resign, raise_dsar, raise_complaint, view_own_audit]
+  manager:
+    description: Has direct reports
+    inherits: [employee]
+    scopes: { reports: true }
+    data_reports: { P1: [read], P2: [read], P3: [none] }
+    actions: [approve_when_named, confirm_day1_plan, view_team_status]
+  hr_ops:
+    description: HR operations
+    inherits: [employee]
+    scopes: { all: true }
+    data_all: { P1: [read, write], P2: [read, write], P3: [read_masked, reveal_with_purpose] }
+    actions: [approve_when_named, propose_policy, review_exceptions, manage_reserved_registry_custom, run_seed_tools]
+  hr_head:
+    description: Head of HR
+    inherits: [hr_ops]
+    data_all: { P3: [read_masked, reveal_with_purpose] }
+    actions: [approve_when_named, approve_policy, kill_switch, edit_reserved_registry, view_all_audit]
+  compliance:
+    description: Compliance and legal
+    inherits: [employee]
+    scopes: { all: true }
+    data_all: { P1: [read], P2: [read_masked], P3: [read_masked] }
+    actions: [approve_when_named, approve_policy_second, run_dsar, view_all_audit, adverse_impact_report]
+  it_owner:
+    description: IT asset and account owner
+    inherits: [employee]
+    scopes: { tasks_only: true }
+    data_tasks: { P1: [read], P2: [read_task_fields], P3: [none] }
+    actions: [fulfil_it_tasks, approve_asset_exception_when_named, connector_kill_switch]
+  admin_owner:
+    description: Admin and facilities owner
+    inherits: [employee]
+    scopes: { tasks_only: true }
+    data_tasks: { P1: [read], P2: [read_task_fields], P3: [none] }
+    actions: [fulfil_admin_tasks, connector_kill_switch]
+  finance_owner:
+    description: Finance and payroll owner
+    inherits: [employee]
+    scopes: { tasks_only: true }
+    data_tasks: { P1: [read], P2: [read_task_fields], P3: [reveal_bank_at_payroll_step] }
+    actions: [fulfil_finance_tasks, approve_when_named, connector_kill_switch]
+  recruiter:
+    description: Talent acquisition
+    inherits: [employee]
+    scopes: { candidates: true }
+    data_candidates: { P1: [read, write], P2: [read, write], P3: [none] }
+    actions: [view_rankings, override_ranking_with_reason, request_hiring_decision]
+  icc:
+    description: Internal Committee / ethics officer
+    inherits: [employee]
+    scopes: { complaints: true }
+    data_complaints: { P3: [read] }
+    actions: [acknowledge_complaint]
+  agent:
+    description: An agent principal acting for a human or a system trigger
+    scopes: { act_for_only: true }
+    data: { P0: [read], P1: [read], P2: [read_tokenised], P3: [none] }
+    actions: [propose, execute_allowed_skills]
+    never: [reserved_approve, policy_edit, kill_switch, delegate, view_audit_of_others]
+  system:
+    description: The kernel acting on a system event (HRIS webhook, timer). Always audited.
+    scopes: { all: true }
+    data_all: { P1: [read, write], P2: [read, write], P3: [read_for_step] }
+
+# Who may REVEAL a P3 field in clear (always logged with a purpose).
+reveal_rules:
+  person.bank_account: { roles: [finance_owner, hr_ops, hr_head], at_steps: [finance.setup_payroll, exit.fnf_release] }
+  person.aadhaar:      { roles: [hr_ops, hr_head], at_steps: [onboarding.verify_docs_review] }
+  person.pan:          { roles: [hr_ops, hr_head, finance_owner], at_steps: [onboarding.verify_docs_review, finance.setup_payroll] }
+  person.phone:        { roles: [hr_ops, hr_head], at_steps: [any] }
+  person.address:      { roles: [hr_ops, hr_head, admin_owner], at_steps: [onboarding.verify_docs_review, admin.issue_access_card] }
+  employment.monthly_gross_inr: { roles: [hr_ops, hr_head, finance_owner], at_steps: [any] }
+
+# Guard against insider over-reach: bulk reads above the limit raise an alert and are logged.
+bulk_read:
+  default_row_limit: 50
+  alert_threshold_rows_per_minute: 200
+
+lifecycle_visibility:
+  candidate:    { visible_to: [recruiter, hiring_manager, hr_ops, hr_head], fields_hidden: [salary, protected_attributes] }
+  offered:      { visible_to: [recruiter, hiring_manager, hr_ops, hr_head, finance_owner], note: "compensation visible to HR head and finance only" }
+  preboarding:  { visible_to: [hr_ops, hr_head, manager, it_owner(task fields), admin_owner(task fields), finance_owner(task fields)] }
+  active:       { visible_to: [self, manager(reports, P3 none), hr_ops, hr_head, compliance(masked)] }
+  on_notice:    { visible_to: [self, manager, hr_ops, hr_head, finance_owner(F&F fields), it_owner(assets), compliance(masked)] }
+  exited:       { visible_to: [hr_ops, hr_head, finance_owner(settlement), compliance(masked)], self: "DSAR access export only" }
+  archived:     { visible_to: [compliance(statutory holds)], note: "PII anonymised; tombstone keeps audit integrity" }

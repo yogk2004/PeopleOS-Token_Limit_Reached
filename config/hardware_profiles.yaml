@@ -1,0 +1,52 @@
+# Hardware profiles. Switch with `peopleos hardware set <profile>` (writes HARDWARE_PROFILE in .env).
+# `measured_*` fields are filled by `peopleos hardware check` and `peopleos models test`.
+default: ram_4gb
+profiles:
+  ram_4gb:
+    description: "Default. 4 GB RAM class laptop, small GPU optional. Ollama runs natively."
+    local_t1: qwen2.5-1.5b-local
+    local_models: [qwen2.5-1.5b-local]
+    quantisation: Q4_K_M
+    expected_ram_gb: { ollama_model: 1.3, api: 0.25, worker: 0.25, postgres: 0.2, web_dev: 0.3, total: 2.3 }
+    expected_vram_gb: 1.2
+    measured_ram_gb: null
+    measured_vram_gb: null
+    concurrency_limit: 1
+    embeddings: { model: BAAI/bge-small-en-v1.5, lazy: true }
+    ocr: { backend: plain_text, lazy: true }          # rapidocr optional; never sends images anywhere
+    presidio: { enabled: false }                      # deterministic recognisers always run
+    hosted_tiers: [T2, T3]
+    eval_accuracy: { doc_verifier: null, intent: null }   # filled by `peopleos models test`
+    cost_note: "cheapest: local T1; hosted T2/T3 only on low confidence"
+  ram_8gb:
+    description: "8 GB RAM. Better local model, Presidio NER on, normal OCR."
+    local_t1: qwen2.5-7b-local
+    local_models: [qwen2.5-7b-local]
+    quantisation: Q4_K_M
+    expected_ram_gb: { ollama_model: 4.8, api: 0.4, worker: 0.4, postgres: 0.3, web_dev: 0.3, total: 6.2 }
+    expected_vram_gb: 4.5
+    measured_ram_gb: null
+    measured_vram_gb: null
+    concurrency_limit: 2
+    embeddings: { model: BAAI/bge-small-en-v1.5, lazy: false }
+    ocr: { backend: rapidocr, lazy: true }
+    presidio: { enabled: true, spacy_model: en_core_web_sm }
+    hosted_tiers: [T2, T3]
+    eval_accuracy: { doc_verifier: null, intent: null }
+    cost_note: "fewer hosted escalations (higher T1 accuracy); local compute cost rises slightly"
+  ram_16gb:
+    description: "16 GB RAM. Best local options; fewest hosted calls."
+    local_t1: qwen2.5-14b-local
+    local_models: [qwen2.5-14b-local, qwen2.5-7b-local]
+    quantisation: Q4_K_M
+    expected_ram_gb: { ollama_model: 9.5, api: 0.4, worker: 0.4, postgres: 0.4, web_dev: 0.3, total: 11.0 }
+    expected_vram_gb: 9.0
+    measured_ram_gb: null
+    measured_vram_gb: null
+    concurrency_limit: 4
+    embeddings: { model: BAAI/bge-small-en-v1.5, lazy: false }
+    ocr: { backend: rapidocr, lazy: false }
+    presidio: { enabled: true, spacy_model: en_core_web_sm }
+    hosted_tiers: [T2, T3]
+    eval_accuracy: { doc_verifier: null, intent: null }
+    cost_note: "T2 can also run locally if a 14B model meets the confidence gate"

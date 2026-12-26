@@ -1,0 +1,6 @@
+# Copy to %USERPROFILE%\.wslconfig on Windows, then run `wsl --shutdown` (Docker Desktop restarts).
+# Caps the Docker/WSL virtual machine so Ollama and the app fit in RAM on a small laptop.
+[wsl2]
+memory=2GB
+processors=4
+swap=1GB
