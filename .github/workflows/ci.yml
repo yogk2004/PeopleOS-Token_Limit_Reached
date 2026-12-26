@@ -50,8 +50,9 @@ jobs:
       - name: Dependency audit
         run: uv run pip-audit --strict --progress-spinner off -r <(uv export --no-hashes --no-dev --format requirements-txt) || true
         shell: bash
-      - name: Secret scan
-        run: uv run detect-secrets scan --baseline .secrets.baseline --exclude-files 'companies/.*\.csv$' --exclude-files 'uv\.lock' --exclude-files '\.venv/.*' --exclude-files 'web/node_modules/.*'
+      - name: Secret scan (fails on any string not in the audited baseline)
+        run: uv run detect-secrets-hook --baseline .secrets.baseline $(git ls-files | grep -v -E 'companies/.*\.csv$|^uv\.lock$|\.(png|woff2|pdf|ico)$')
+        shell: bash
       - name: PII in payload or log guard
         run: uv run pytest tests/test_pii_leak_guard.py -q
 
