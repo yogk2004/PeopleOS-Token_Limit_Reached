@@ -59,3 +59,19 @@ class Embedder:
                 tag=tag or f"{len(texts)} texts",
             )
         return vectors
+
+
+_default: Embedder | None = None
+
+
+def default_embedder() -> Embedder:
+    """Process-wide embedder built from config/models.yaml (lazy; FastEmbed loads on first use)."""
+    global _default
+    if _default is None:
+        from peopleos.kernel.models.config import load_models_config
+        from peopleos.kernel.models.cost import CostMeter
+        from peopleos.settings import get_settings
+
+        config = load_models_config()
+        _default = Embedder(config.embeddings, CostMeter(config, get_settings().hardware_profile))
+    return _default

@@ -357,13 +357,13 @@ class Engine:
         rows = conn.execute(
             """with c as (
                    select step_run_id from step_run
-                    where state = 'queued' and available_at <= now()
+                    where state = 'queued' and available_at <= %s
                     order by available_at
                     limit %s for update skip locked)
                update step_run s set state = 'claimed', claimed_by = %s, claimed_at = now()
                  from c where s.step_run_id = c.step_run_id
                returning s.step_run_id""",
-            (limit, self.worker_id),
+            (self.clock.now(), limit, self.worker_id),
         ).fetchall()
         return [int(r["step_run_id"]) for r in rows]
 
@@ -385,10 +385,15 @@ class Engine:
                     "step %s crashed outside its own error handling: %s", step_run_id, exc
                 )
                 with self.db.tx(ctx=DbContext.system()) as conn:
-                    conn.execute(
-                        "update step_run set state = 'failed', error = %s, ended_at = now() where step_run_id = %s and state = 'claimed'",
-                        (f"{type(exc).__name__}: {exc}"[:500], step_run_id),
-                    )
+                    message = f"{type(exc).__name__}: {exc}"[:500]
+                    row = conn.execute(
+                        "update step_run set state = 'failed', error = %s, ended_at = now() where step_run_id = %s and state = 'claimed' returning run_id",
+                        (message, step_run_id),
+                    ).fetchone()
+                    if row:  # the run fails closed instead of staying 'running' forever
+                        self._finish_run(
+                            conn, row["run_id"], "failed", error=f"step crashed: {message}"
+                        )
         if time.monotonic() - self._last_sweep > 30:
             self._last_sweep = time.monotonic()
             with self.db.tx(ctx=DbContext.system()) as conn:
@@ -403,7 +408,8 @@ class Engine:
             if n == 0:
                 with self.db.tx(ctx=DbContext.system()) as conn:
                     pending = conn.execute(
-                        "select count(*) as n from step_run where state = 'queued' and available_at <= now()"
+                        "select count(*) as n from step_run where state = 'queued' and available_at <= %s",
+                        (self.clock.now(),),
                     ).fetchone()
                 if not pending or pending["n"] == 0:
                     break
@@ -551,8 +557,15 @@ class Engine:
             )
             return
 
-        # when-guard
-        if not truthy(step.when, names):
+        # when-guard (a broken expression is a configuration error: never retried, never hangs)
+        try:
+            applies = truthy(step.when, names)
+        except Exception as exc:  # noqa: BLE001 - UnsafeExpression, NameError, TypeError...
+            self._handle_error(
+                conn, run, wf, sr, step, ConfigError(f"when-guard of {step.id!r}: {exc}")
+            )
+            return
+        if not applies:
             self._complete_step(
                 conn, run, wf, sr, step, {"skipped": True, "when": step.when}, state="skipped"
             )
@@ -1051,14 +1064,17 @@ class Engine:
             else str(subject.get("emp_id") or subject.get("id") or "*")
         )
         wait_event = f"{step.until_event}:{match}" if step.until_event else None
-        wait_until = self.clock.after(parse_duration(step.timeout)) if step.timeout else None
+        # durations may be templates (e.g. a T-minus plan computed by a rule earlier in the run)
+        timeout = str(render(step.timeout, names) or "") if step.timeout else ""
+        wait_until = self.clock.after(parse_duration(timeout)) if timeout else None
         reminders = [
             {
-                "at": self.clock.after(parse_duration(r)).isoformat(),
+                "at": self.clock.after(parse_duration(str(render(r, names)))).isoformat(),
                 "title": step.title or "Reminder",
                 "body": f"Still waiting: {step.title or step.id}",
             }
             for r in step.reminders
+            if render(r, names)
         ]
         conn.execute(
             "update step_run set state = 'waiting', wait_event = %s, wait_until = %s, reminders = %s where step_run_id = %s",

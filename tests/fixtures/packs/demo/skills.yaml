@@ -1,5 +1,5 @@
 skills:
-  - name: it.create_account
+  - name: demo.create_account
     title: Create IT account
     action: account.create
     is_write: true

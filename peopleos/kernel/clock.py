@@ -35,9 +35,19 @@ class Clock:
         if scale <= 0:
             raise ValueError("time scale must be positive")
         self.scale = scale
+        self.offset = timedelta(0)
 
     def now(self) -> datetime:
-        return datetime.now(UTC)
+        return datetime.now(UTC) + self.offset
+
+    def advance(self, duration: timedelta | str) -> datetime:
+        """Move this clock forward (tests and the demo's fast-forward button). Never backwards."""
+        if isinstance(duration, str):
+            duration = parse_duration(duration)
+        if duration < timedelta(0):
+            raise ValueError("a clock only moves forward")
+        self.offset += duration
+        return self.now()
 
     def scaled(self, duration: timedelta | str) -> timedelta:
         """A duration as it elapses on this clock (durations shrink at demo speed; dates never do)."""

@@ -40,6 +40,8 @@ def _as_text(v: Any) -> str:
 
 
 def truthy(expr: str | None, names: Mapping[str, Any]) -> bool:
+    """A `when:` guard: a bare expression or one `{{ expr }}` template; both mean the same."""
     if not expr:
         return True
-    return bool(render_expr(expr, names))
+    m = _TEMPLATE.fullmatch(expr.strip())
+    return bool(render_expr(m.group(1) if m else expr, names))

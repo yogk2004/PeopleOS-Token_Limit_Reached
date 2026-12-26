@@ -91,6 +91,7 @@ def conn(db, seeded):
 
 # ---- Phase 2: kernel with the fixture pack and in-process mocks ------------------------------
 FIXTURE_PACKS = __import__("pathlib").Path(__file__).parent / "fixtures" / "packs"
+REAL_PACKS = __import__("pathlib").Path(__file__).resolve().parents[1] / "packs"
 
 
 @pytest.fixture(scope="session")
@@ -110,7 +111,7 @@ def kernel(db, seeded, settings, mocks_client):
     k = build_kernel(
         db=db,
         settings=settings,
-        pack_roots=[FIXTURE_PACKS],
+        pack_roots=[FIXTURE_PACKS, REAL_PACKS],  # the fixture pack plus the shipped packs
         http_client=mocks_client,
         worker_id="test-worker",
     )

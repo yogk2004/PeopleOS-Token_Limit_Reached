@@ -1,5 +1,5 @@
 agents:
-  - name: doc_verifier
+  - name: demo_verifier
     account: agent:doc_verifier
     title: Document verifier
     tier: T1

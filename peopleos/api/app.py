@@ -18,11 +18,12 @@ from peopleos.kernel.errors import (
 )
 from peopleos.kernel.identity.auth import AuthError
 from peopleos.kernel.logging import configure_logging
+from peopleos.kernel.registry.loader import Registry
 from peopleos.kernel.tasks.service import TaskError
 from peopleos.settings import get_settings
 
 
-def create_app() -> FastAPI:
+def create_app(registry: Registry | None = None) -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     app = FastAPI(
@@ -86,6 +87,9 @@ def create_app() -> FastAPI:
         controls.router,
     ):
         app.include_router(router, prefix="/api")
+    # packs plug their own routes in under /api without touching the kernel
+    for _pack, pack_router in (registry or Registry.load()).api_routers():
+        app.include_router(pack_router, prefix="/api")
     return app
 
 

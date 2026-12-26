@@ -86,7 +86,7 @@ def test_confident_answer_completes_the_step(kernel, people, fake_gateway):
             (out["_agent"]["payload_log_id"],),
         ).fetchone()
         assert log["agent_id"] == "agent:doc_verifier"
-        assert log["purpose"] == "agent:doc_verifier:verify"
+        assert log["purpose"] == "agent:demo_verifier:verify"
         first_name = ravi.display_name.split()[0]
         assert first_name not in log["masked_payload"]
         n = conn.execute(

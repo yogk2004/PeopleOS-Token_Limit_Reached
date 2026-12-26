@@ -11,7 +11,7 @@ steps:
     skill: person.lookup
   - id: create_account
     type: skill
-    skill: it.create_account
+    skill: demo.create_account
     params:
       connector: it_mock
       resource: it/accounts
