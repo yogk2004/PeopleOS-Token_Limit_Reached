@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -94,11 +95,13 @@ def ingest(
     embedder: Embedder | None = None,
     *,
     replace: bool = True,
+    files: Sequence[Path] | None = None,
 ) -> dict[str, int]:
-    """Embed every markdown file under `root` into doc_chunk. Idempotent per source file."""
+    """Embed every markdown file under `root` (or the given files) into doc_chunk. Idempotent
+    per source file: the file's stem is its source name."""
     root = root or HANDBOOK_DIR
     embedder = embedder or default_embedder()
-    files = sorted(root.glob("*.md"))
+    files = list(files) if files is not None else sorted(root.glob("*.md"))
     total = 0
     for path in files:
         chunks = chunk_markdown(path)
@@ -123,14 +126,23 @@ def search(
     embedder: Embedder | None = None,
     *,
     run_id: str = "",
+    sources: Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
+    """Nearest chunks to the question; `sources` narrows to named documents (by file stem)."""
     embedder = embedder or default_embedder()
     (q,) = embedder.embed([question], conn, run_id=run_id, tag="query")
-    rows = conn.execute(
-        """select chunk_id, source, section, heading, text, 1 - (embedding <=> %s::vector) as score
-             from doc_chunk order by embedding <=> %s::vector limit %s""",
-        (_vec(q), _vec(q), k),
-    ).fetchall()
+    if sources:
+        rows = conn.execute(
+            """select chunk_id, source, section, heading, text, 1 - (embedding <=> %s::vector) as score
+                 from doc_chunk where source = any(%s) order by embedding <=> %s::vector limit %s""",
+            (_vec(q), list(sources), _vec(q), k),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """select chunk_id, source, section, heading, text, 1 - (embedding <=> %s::vector) as score
+                 from doc_chunk order by embedding <=> %s::vector limit %s""",
+            (_vec(q), _vec(q), k),
+        ).fetchall()
     return [{**dict(r), "score": round(float(r["score"]), 4)} for r in rows]
 
 

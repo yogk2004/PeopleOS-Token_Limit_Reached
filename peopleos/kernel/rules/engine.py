@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -105,8 +106,13 @@ def _coerce(kind: str, value: Any) -> Any:
     return value
 
 
-def _parse_rule(path: Path, functions: Mapping[str, Callable[..., Any]] | None) -> RuleDef:
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+def parse_rule_document(
+    raw: Any, path: Path, functions: Mapping[str, Callable[..., Any]] | None
+) -> RuleDef:
+    """Turn a loaded YAML document into a rule. `path` names where it came from (a file or a
+    stored version) for error messages and diffs."""
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: a rule document must be a mapping")
     try:
         steps: list[tuple[str, SafeExpr]] = []
         for item in raw.get("steps", []):
@@ -138,8 +144,13 @@ def _parse_rule(path: Path, functions: Mapping[str, Callable[..., Any]] | None) 
             description=str(raw.get("description", "")),
             citation=str(raw.get("citation", raw.get("source", ""))),
         )
-    except (KeyError, UnsafeExpression) as exc:
+    except (KeyError, TypeError, UnsafeExpression) as exc:
         raise ConfigError(f"{path}: {exc}") from exc
+
+
+def _parse_rule(path: Path, functions: Mapping[str, Callable[..., Any]] | None) -> RuleDef:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return parse_rule_document(raw, path, functions)
 
 
 def load_rules(
@@ -159,14 +170,92 @@ def load_rules(
 
 
 class RuleEngine:
-    def __init__(self, rules: Mapping[str, RuleDef]) -> None:
+    """Rules from files, with active versions from `policy_version` laid over them.
+
+    The files are the base. An active, effective version approved by a second person with a
+    fresh sign-in replaces the file rule of the same id; anything in the table that skipped
+    those steps is ignored and raised as a security event, so editing the table is not a way
+    to change a rule."""
+
+    def __init__(
+        self,
+        rules: Mapping[str, RuleDef],
+        functions: Mapping[str, Callable[..., Any]] | None = None,
+    ) -> None:
+        self.base_rules = dict(rules)
         self.rules = dict(rules)
+        self.functions: dict[str, Callable[..., Any]] = dict(functions or {})
+        self.overrides: dict[str, dict[str, Any]] = {}
+        self._overrides_checked_at = 0.0
+        self._overrides_stamp: tuple[Any, ...] | None = None
 
     @classmethod
     def from_dir(
         cls, root: Path, functions: Mapping[str, Callable[..., Any]] | None = None
     ) -> RuleEngine:
-        return cls(load_rules(root, functions))
+        return cls(load_rules(root, functions), functions)
+
+    def current_yaml(self, rule_id: str) -> str:
+        """The text of the rule as it runs now: the active version, else the file."""
+        ov = self.overrides.get(rule_id)
+        if ov:
+            return str(ov["yaml"])
+        rule = self.rules.get(rule_id)
+        if rule and rule.path.exists():
+            return rule.path.read_text(encoding="utf-8")
+        return ""
+
+    def load_overrides(
+        self, conn: psycopg.Connection[Any], *, force: bool = False, min_interval_s: float = 30.0
+    ) -> int:
+        """Lay active, effective policy versions over the file rules. Cheap when nothing changed:
+        a stamp query every `min_interval_s`, a reload only when the stamp moves."""
+        now = time.monotonic()
+        if not force and now - self._overrides_checked_at < min_interval_s:
+            return len(self.overrides)
+        self._overrides_checked_at = now
+        stamp_row = conn.execute(
+            "select count(*) as n, max(activated_at) as at, current_date as today from policy_version where status = 'active'"
+        ).fetchone()
+        stamp = (stamp_row["n"], stamp_row["at"], stamp_row["today"]) if stamp_row else None
+        if not force and stamp == self._overrides_stamp:
+            return len(self.overrides)
+        self._overrides_stamp = stamp
+        rows = conn.execute(
+            """select id, rule_id, semver, yaml, proposed_by, approved_by, tests_passed, step_up_verified,
+                      effective_from, activated_at
+                 from policy_version
+                where status = 'active' and (effective_from is null or effective_from <= current_date)
+                order by activated_at"""
+        ).fetchall()
+        active: dict[str, RuleDef] = {}
+        meta: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            problem = _override_problem(r)
+            if problem is None:
+                try:
+                    rule = parse_rule_document(
+                        yaml.safe_load(r["yaml"]), Path(f"policy_version:{r['id']}"), self.functions
+                    )
+                    if rule.rule_id != r["rule_id"]:
+                        problem = "document rule id differs from the row"
+                except (ConfigError, yaml.YAMLError) as exc:
+                    problem = f"does not parse: {exc}"
+            if problem is not None:
+                _flag_tampered(conn, r, problem)
+                continue
+            active[r["rule_id"]] = rule
+            meta[r["rule_id"]] = {
+                "version_id": r["id"],
+                "semver": r["semver"],
+                "yaml": r["yaml"],
+                "activated_at": r["activated_at"],
+                "effective_from": r["effective_from"],
+            }
+        self.rules = dict(self.base_rules)
+        self.rules.update(active)
+        self.overrides = meta
+        return len(active)
 
     def evaluate(
         self,
@@ -263,3 +352,39 @@ def _close(got: Any, expected: Any) -> bool:
     if isinstance(got, date) and isinstance(expected, date):
         return got == expected
     return got == expected
+
+
+def _override_problem(row: Mapping[str, Any]) -> str | None:
+    if not row["tests_passed"]:
+        return "golden tests did not pass"
+    if not row["approved_by"]:
+        return "no second approver"
+    if row["approved_by"] == row["proposed_by"]:
+        return "approver is the proposer"
+    if not row["step_up_verified"]:
+        return "no fresh sign-in on approval"
+    return None
+
+
+def _flag_tampered(conn: psycopg.Connection[Any], row: Mapping[str, Any], problem: str) -> None:
+    """An active row that skipped the process is ignored and reported once."""
+    seen = conn.execute(
+        "select 1 from security_event where kind = 'policy_version_tampered' and details->>'version_id' = %s",
+        (str(row["id"]),),
+    ).fetchone()
+    if seen:
+        return
+    conn.execute(
+        "insert into security_event(kind, severity, principal, details) values ('policy_version_tampered', 'high', 'system', %s)",
+        (
+            json.dumps(
+                {
+                    "version_id": str(row["id"]),
+                    "rule_id": row["rule_id"],
+                    "semver": row["semver"],
+                    "problem": problem,
+                    "action": "ignored; the file rule stays in force",
+                }
+            ),
+        ),
+    )

@@ -398,6 +398,7 @@ class Engine:
             self._last_sweep = time.monotonic()
             with self.db.tx(ctx=DbContext.system()) as conn:
                 self.tasks.sweep(conn)
+                self.rules.load_overrides(conn)  # an activated rule version reaches the worker
         return len(ids)
 
     def run_until_idle(self, max_loops: int = 500) -> int:

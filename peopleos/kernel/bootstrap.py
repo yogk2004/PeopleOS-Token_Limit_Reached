@@ -55,7 +55,7 @@ def build_rules(
             if rid in rules:
                 raise ValueError(f"pack rule {rid} collides with a kernel rule")
             rules[rid] = rule
-    return RuleEngine(rules), calendar
+    return RuleEngine(rules, functions), calendar
 
 
 def build_connectors(
@@ -97,6 +97,12 @@ def build_kernel(
     kill_switch = KillSwitch()
     pdp = PolicyDecisionPoint(reserved, governance, kill_switch)
     rules, calendar = build_rules(company, registry)
+    if load_registry_from_db:
+        try:
+            with db.tx(ctx=DbContext.system()) as conn:
+                rules.load_overrides(conn, force=True)
+        except Exception:  # noqa: BLE001 - database may be down; the files are the fallback
+            pass
     tasks = HumanTaskService(company)
     connectors = build_connectors(registry, settings, client=http_client)
     if agent_runner is None:
