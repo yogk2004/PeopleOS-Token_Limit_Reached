@@ -144,6 +144,9 @@ class ModelGateway:
         vault = TokenVault(settings.secret_key, config.egress.vault_ttl, envelope)
         self.egress = egress or EgressFilter(config.egress, governance, vault)
         self._rules_only_cache: tuple[float, bool] | None = None
+        self._cooldown: dict[
+            str, float
+        ] = {}  # provider -> monotonic time until which it is rate-limited
 
     @property
     def profile(self) -> HardwareProfile:
@@ -215,7 +218,26 @@ class ModelGateway:
         budget = self.config.budgets.daily_hosted_budget_inr
         if not provider.is_local and hosted_list_today is not None and hosted_list_today >= budget:
             return f"daily hosted budget reached ({hosted_list_today:.2f} >= {budget:.2f} INR list)"
+        remaining = self.rate_limited_for(model.provider)
+        if remaining > 0:
+            return f"rate-limited by the provider; cooling down for {remaining:.0f}s"
         return None
+
+    def rate_limited_for(self, provider: str) -> float:
+        """Seconds left in a provider's cooldown after an HTTP 429 (0 when it may be called)."""
+        until = self._cooldown.get(provider)
+        if until is None:
+            return 0.0
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            del self._cooldown[provider]
+            return 0.0
+        return remaining
+
+    def _note_rate_limit(self, provider: str, exc: ProviderError) -> None:
+        if exc.status == 429:
+            wait = exc.retry_after or self.config.budgets.rate_limit_cooldown_seconds
+            self._cooldown[provider] = time.monotonic() + max(1.0, float(wait))
 
     # ---- the call -----------------------------------------------------------------------------
     def complete(
@@ -299,6 +321,7 @@ class ModelGateway:
                 response = provider.chat(model, request)
             except ProviderError as exc:
                 latency = int((time.perf_counter() - t0) * 1000)
+                self._note_rate_limit(model.provider, exc)
                 ledger_id = self.cost.record(
                     conn,
                     kind="llm",

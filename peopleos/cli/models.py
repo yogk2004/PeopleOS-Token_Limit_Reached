@@ -242,6 +242,7 @@ def run_eval(
     if limit:
         examples = examples[:limit]
     run_id = f"eval:{task}:{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+    pace = 60.0 / max(1, gw.config.budgets.hosted_requests_per_minute)
     per_model: dict[str, dict[str, Any]] = {}
     failures: list[str] = []
     if model_key:
@@ -250,18 +251,31 @@ def run_eval(
     try:
         for i, ex in enumerate(examples):
             with _system_conn() as conn:
-                try:
-                    call = gw.complete(
-                        conn,
-                        tier=tier,
-                        purpose=f"eval:{task}",
-                        system_prompt=system_prompt,
-                        payload=ex["input"],
-                        run_id=run_id,
-                    )
-                except KernelError as exc:
-                    failures.append(f"#{i}: {exc}")
+                call = None
+                for attempt in range(4):
+                    try:
+                        call = gw.complete(
+                            conn,
+                            tier=tier,
+                            purpose=f"eval:{task}",
+                            system_prompt=system_prompt,
+                            payload=ex["input"],
+                            run_id=run_id,
+                        )
+                        break
+                    except KernelError as exc:
+                        waits = [gw.rate_limited_for(p) for p in gw.providers]
+                        if "429" in str(exc) and attempt < 3:
+                            time.sleep(
+                                min(max(waits + [pace]), 60.0)
+                            )  # free tiers: wait out the window
+                            continue
+                        failures.append(f"#{i}: {exc}")
+                        break
+                if call is None:
                     continue
+                if not gw.config.is_local(gw.config.model(call.model_key)) and pace > 0:
+                    time.sleep(pace)  # stay under hosted_requests_per_minute
                 parsed = call.parsed or {}
                 predicted = str(parsed.get("label", "")).strip()
                 try:

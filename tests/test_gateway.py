@@ -166,6 +166,20 @@ def test_disabled_models_are_skipped_and_t3_needs_complex_tasks(conn, gw):
     assert call.model_key == "gpt-oss-120b-groq"
 
 
+def test_rate_limited_provider_cools_down_instead_of_being_hammered(conn, gw):
+    gw.fakes["ollama"].installed = []
+    gw.fakes["groq"].script.append(
+        ProviderError("groq: HTTP 429: rate limit", retryable=True, status=429, retry_after=30)
+    )
+    gw.fakes["gemini"].always = {"ok": 1}
+    first = _call(gw, conn, "run-gw-11", payload={"q": 1})
+    assert first.model_key == "gemini-3.5-flash-lite" and first.attempts[1].outcome == "error"
+    second = _call(gw, conn, "run-gw-11", payload={"q": 2})
+    skipped = [a for a in second.attempts if a.model_key == "gpt-oss-20b-groq"][0]
+    assert skipped.outcome == "skipped" and "rate-limited" in skipped.detail
+    assert len(gw.fakes["groq"].calls) == 1 and 0 < gw.rate_limited_for("groq") <= 30
+
+
 def test_non_json_answers_are_returned_unparsed(conn, gw):
     gw.fakes["ollama"].script.append("I cannot help with that.")
     call = _call(gw, conn, "run-gw-10", payload={"q": 1})

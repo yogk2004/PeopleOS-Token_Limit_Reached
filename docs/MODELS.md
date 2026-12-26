@@ -107,6 +107,12 @@ adapters (paid / list cost in INR at the table above):
 | T2 | qwen/qwen3.8-27b (Groq) | 106 ms | 55 / 6 | 0 / 0.00612 |
 | T3 | gemini-3.5-flash (served gemini-3.6-flash) | 7671 ms | 39 / 5 | 0 / 0.00932 |
 
+Running the labelled evals against Groq showed the free tier's real limit: **10 requests per
+minute** on `openai/gpt-oss-20b` (HTTP 429 "Please try again in 6s"). The gateway reacts by
+putting that provider on a cooldown (`retry-after`, or `rate_limit_cooldown_seconds`) and failing
+over; `peopleos models eval` paces hosted calls to `hosted_requests_per_minute` and waits out a
+429 instead of discarding the example.
+
 Two findings shaped the config: Groq's `json_object` mode fails with `json_validate_failed` when
 gpt-oss spends the whole token budget on reasoning (hence `reasoning_effort: low` and 800 output
 tokens), and Gemini 2.5 models are closed to new users, so only 3.x names are configured.

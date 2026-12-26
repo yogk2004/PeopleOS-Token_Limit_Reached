@@ -101,7 +101,8 @@ class Budgets(BaseModel):
     default_run_budget_inr: float = 3.0
     per_call_max_tokens_hard_cap: int = 1500
     daily_hosted_budget_inr: float = 150.0
-    hosted_requests_per_minute: int = 20
+    hosted_requests_per_minute: int = 10
+    rate_limit_cooldown_seconds: float = 15.0
 
 
 class EgressConfig(BaseModel):

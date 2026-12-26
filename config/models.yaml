@@ -25,7 +25,7 @@ providers:
     api_key_env: GROQ_API_KEY
     timeout_seconds: 60
     hosting: { region: US, location: "GroqCloud (US data centres)", tier: free, production_ok: false,
-               note: "free tier, rate-limited (8k tokens/min observed on gpt-oss-20b); not India-hosted; synthetic data only" }
+               note: "free tier, rate-limited (10 requests/min and 8k tokens/min observed on gpt-oss-20b); not India-hosted; synthetic data only" }
     verified_on: "2026-12-27"
   gemini:
     type: gemini
@@ -215,7 +215,8 @@ budgets:
   default_run_budget_inr: 3.00         # a run pauses for a human when its measured cost passes this
   per_call_max_tokens_hard_cap: 1500
   daily_hosted_budget_inr: 150.00      # list-price value of hosted calls per day; past it, hosted models are skipped
-  hosted_requests_per_minute: 20       # soft limit; the gateway fails over on HTTP 429 instead of waiting
+  hosted_requests_per_minute: 10       # Groq free tier: 10 requests/min on gpt-oss-20b (HTTP 429 seen 2026-12-27); evals pace to this
+  rate_limit_cooldown_seconds: 15      # after a 429 without retry-after, skip that provider for this long (fail over, do not wait)
 
 egress:
   region_allow_production: [IN]        # in PEOPLEOS_MODE=production only providers hosted here may be called
