@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { BookOpen, Inbox, LayoutDashboard, LogOut, Moon, Palette, ShieldCheck, Sun, Users } from "lucide-react";
+import { Activity, BookOpen, CalendarDays, DoorOpen, Inbox, LayoutDashboard, LogOut, MessageSquare, Moon, Palette, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useAuth } from "../lib/auth";
@@ -11,6 +11,11 @@ interface NavItem { to: string; label: string; icon: ReactNode; roles?: string[]
 
 const NAV: NavItem[] = [
   { to: "/", label: "Inbox", icon: <Inbox size={18} /> },
+  { to: "/chat", label: "Chat", icon: <MessageSquare size={18} /> },
+  { to: "/leave", label: "Leave", icon: <CalendarDays size={18} /> },
+  { to: "/onboarding", label: "Onboarding", icon: <UserPlus size={18} /> },
+  { to: "/exit", label: "Resignation & exit", icon: <DoorOpen size={18} /> },
+  { to: "/runs", label: "Runs", icon: <Activity size={18} /> },
   { to: "/dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} />, roles: ["hr_head", "hr_ops", "it_head", "compliance"], soon: true },
   { to: "/people", label: "People", icon: <Users size={18} />, soon: true },
   { to: "/visibility", label: "Access & visibility", icon: <ShieldCheck size={18} />, soon: true },
@@ -58,7 +63,7 @@ export function AppShell() {
             >
               {n.icon}
               <span className="flex-1">{n.label}</span>
-              {n.soon && <Badge tone="neutral" className="text-[10px]">phase 5+</Badge>}
+              {n.soon && <Badge tone="neutral" className="text-[10px]">phase 6+</Badge>}
             </NavLink>
           ))}
         </nav>

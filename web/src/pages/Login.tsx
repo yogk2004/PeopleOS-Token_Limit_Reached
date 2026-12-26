@@ -62,7 +62,7 @@ export function LoginPage() {
           <Input label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
           {error && <p role="alert" className="rounded-md bg-danger-500/10 px-3 py-2 text-sm text-danger-700 dark:text-danger-500">{error}</p>}
           <Button type="submit" size="lg" loading={busy}>Continue</Button>
-          <p className="text-xs text-ink-3">Slack and Teams users: link your identity once from the bot's <code>/peopleos link</code> command; the same account and the same policies apply there.</p>
+          <p className="text-xs text-ink-3">Slack and Teams users: sign in here once, open Chat, choose “Link Slack” or “Link Teams” and type the six-digit code to the bot. The same account and the same policies apply there.</p>
         </motion.form>
       </section>
     </div>

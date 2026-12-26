@@ -4,9 +4,15 @@ import { AppShell } from "./components/AppShell";
 import { ToastProvider } from "./components/Toast";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { ThemeProvider } from "./lib/theme";
+import { ChatPage } from "./pages/Chat";
 import { DesignSystemPage } from "./pages/DesignSystem";
+import { ExitPage } from "./pages/Exit";
 import { InboxPage } from "./pages/Inbox";
+import { LeavePage } from "./pages/Leave";
 import { LoginPage } from "./pages/Login";
+import { OnboardingPage } from "./pages/Onboarding";
+import { RunDetailPage } from "./pages/RunDetail";
+import { RunsPage } from "./pages/Runs";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
@@ -32,6 +38,12 @@ export function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route element={<RequireAuth><AppShell /></RequireAuth>}>
                 <Route index element={<InboxPage />} />
+                <Route path="chat" element={<ChatPage />} />
+                <Route path="leave" element={<LeavePage />} />
+                <Route path="onboarding" element={<OnboardingPage />} />
+                <Route path="exit" element={<ExitPage />} />
+                <Route path="runs" element={<RunsPage />} />
+                <Route path="runs/:runId" element={<RunDetailPage />} />
                 <Route path="design-system" element={<DesignSystemPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>

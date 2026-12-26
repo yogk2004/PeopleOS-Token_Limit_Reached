@@ -149,3 +149,106 @@ export function taskIsReserved(t: Task): boolean {
 export function taskNeedsStepUp(t: Task): boolean {
   return Boolean(t.context?.step_up_required);
 }
+
+/* ---- runs ---- */
+export interface RunRow {
+  run_id: string;
+  workflow_id: string;
+  workflow_version: string;
+  pack: string;
+  subject_type: string | null;
+  subject_id: string | null;
+  state: "running" | "waiting" | "paused" | "completed" | "failed" | "cancelled" | string;
+  cost_inr: number;
+  tag: string | null;
+  started_at: string;
+  ended_at: string | null;
+  error: string | null;
+  principal: Record<string, unknown>;
+  context: Record<string, unknown>;
+}
+
+export interface StepRow {
+  step_run_id: number;
+  step_id: string;
+  step_type: string;
+  state: string;
+  attempt: number;
+  tier: string | null;
+  model: string | null;
+  provider: string | null;
+  confidence: number | null;
+  error: string | null;
+  cost_inr: number;
+  human_touch: boolean;
+  human_touch_kind: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  wait_event: string | null;
+  wait_until: string | null;
+  pdp_decision: { decision?: string; reason_code?: string; reason?: string } | null;
+  output: Record<string, unknown> | null;
+}
+
+export interface AuditRow {
+  seq: number;
+  ts: string;
+  actor_type: string;
+  actor_id: string;
+  action: string;
+  decision: string;
+  output_summary: Record<string, unknown> | null;
+  security: boolean;
+}
+
+export interface RunDetail {
+  run: RunRow;
+  steps: StepRow[];
+  open_tasks: Task[];
+  human_touch: boolean;
+  back_office_touch: boolean;
+  audit: AuditRow[];
+}
+
+const WORKFLOW_TITLES: Record<string, string> = {
+  "onboarding.v1": "Onboarding",
+  "exit.v1": "Resignation and exit",
+  "exit.interview.v1": "Exit interview",
+  "leave.v1": "Leave request",
+  "helpdesk.v1": "Helpdesk question",
+  "helpdesk.complaint.v1": "Complaint routing",
+};
+
+export function workflowTitle(id: string): string {
+  return WORKFLOW_TITLES[id] ?? id;
+}
+
+/* ---- chat ---- */
+export interface ChatAction { id: string; label: string; value: string; style: string; url: string | null }
+export interface ChatReply {
+  text: string;
+  kind: string;
+  title: string;
+  facts: Array<[string, string]>;
+  citations: string[];
+  actions: ChatAction[];
+  footnote: string;
+  link: string | null;
+}
+export interface ChatMessage {
+  source: "chat" | "notification";
+  id: number;
+  direction: "in" | "out";
+  text: string;
+  payload: (Partial<ChatReply> & { kind?: string; intent?: string; intent_source?: string; link?: string | null; title?: string }) | null;
+  channel: string;
+  created_at: string;
+}
+export interface ChannelLink { channel: string; external_id: string; display: string | null; verified_by: string; linked_at: string }
+
+/* ---- formatting ---- */
+export const fmtDateTime = (iso: string | null | undefined): string => (iso ? new Date(iso).toLocaleString() : "–");
+export const fmtDate = (iso: string | null | undefined): string => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" }) : "–");
+export const fmtInr = (n: number | null | undefined): string => (n === null || n === undefined ? "–" : `₹${Number(n).toFixed(4)}`);
+export const todayIso = (): string => new Date().toISOString().slice(0, 10);
+export const plusDaysIso = (days: number): string => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
