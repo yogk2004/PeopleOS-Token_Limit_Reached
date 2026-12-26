@@ -86,3 +86,22 @@ first load costs about 23 s once.
 web, Slack (Socket Mode: no public endpoint) and Teams implementations, each with contract tests
 that replay recorded payloads. **Consequences.** A new channel is a class plus fixtures; the
 kernel never learns channel specifics.
+
+## ADR-013 Chat intent: commands, then embeddings, then a model
+**Decision.** A chat message is understood in three cheap-to-expensive layers: exact commands
+and button values; nearest intent by local embeddings over phrases each pack declares in
+`intents.yaml`; a T1 classification only when the ranking is ambiguous. Dates, counts and leave
+types are parsed in code, and code-parsed slots break ties between intents. **Consequences.**
+Most messages cost nothing and are explainable (the stored message records which layer
+understood it); Hinglish and short phrasings degrade gracefully through the embedding layer;
+packs add intents without touching the concierge.
+
+## ADR-014 Chat identity is linked once, anchored on a proven sign-in
+**Decision.** A Slack or Teams user becomes an account only by a six-digit code generated while
+signed in to the web app, or by the workspace's verified e-mail; every link is audited, every
+bad code is a security event, and the person can see and remove links. After linking, chat runs
+as the person's own principal: there is no bot principal and no agent in the loop.
+**Consequences.** Impersonation in chat needs the person's web credentials or their workspace
+account; reserved decisions still need re-authentication on the web, so chat alone can never
+complete one.
+
