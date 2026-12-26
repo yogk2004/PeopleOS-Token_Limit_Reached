@@ -34,6 +34,11 @@ def _login(pg: Page, url: str, email: str) -> None:
     pg.get_by_role("heading", name="Inbox").wait_for()
 
 
+def _settled_shot(pg: Page, name: str) -> None:
+    pg.wait_for_timeout(1_000)  # let the staggered fade-ins finish before the capture
+    _shot(pg, name)
+
+
 def _next_monday(d: date, weeks: int) -> date:
     base = d + timedelta(days=7 * weeks)
     return base + timedelta(days=(7 - base.weekday()) % 7 or 7)
@@ -47,17 +52,20 @@ def test_chat_leave_balance_then_confirmed_request(page: Page, web_url: str) -> 
     page.get_by_role("button", name="Send").click()
     page.get_by_text("Your leave balances today").last.wait_for()
     assert page.get_by_text("no model", exact=False).first.is_visible()
-    _shot(page, "05_chat_balance")
+    _settled_shot(page, "05_chat_balance")
+    cl = page.locator("dd").filter(has_text=re.compile(r"of \d+ days")).last.inner_text()
+    if int(cl.split()[0]) < 1:
+        pytest.skip("casual leave exhausted on this database; reseed with `peopleos seed --reset`")
     monday = _next_monday(date.today(), 4)
-    page.get_by_label("Message").fill(f"2 days casual leave from {monday.isoformat()}")
+    page.get_by_label("Message").fill(f"1 day casual leave from {monday.isoformat()}")
     page.get_by_role("button", name="Send").click()
     page.get_by_text("Submit?").last.wait_for()
-    _shot(page, "06_chat_confirm")
+    _settled_shot(page, "06_chat_confirm")
     page.get_by_role("button", name="Yes, submit").last.click()
     page.get_by_text("Submitted.", exact=False).last.wait_for()
     # the worker decides by rule and the decision lands in the same thread
     page.get_by_text("Leave approved", exact=False).last.wait_for(timeout=30_000)
-    _shot(page, "07_chat_decided")
+    _settled_shot(page, "07_chat_decided")
 
 
 def test_chat_link_code_panel(page: Page, web_url: str) -> None:
@@ -66,7 +74,7 @@ def test_chat_link_code_panel(page: Page, web_url: str) -> None:
     page.get_by_role("button", name="Link Slack").click()
     code = page.get_by_role("status").inner_text()
     assert re.search(r"\b\d{6}\b", code), code
-    _shot(page, "08_chat_link_slack")
+    _settled_shot(page, "08_chat_link_slack")
 
 
 def test_leave_page_and_run_detail(page: Page, web_url: str) -> None:
@@ -75,13 +83,13 @@ def test_leave_page_and_run_detail(page: Page, web_url: str) -> None:
     page.get_by_role("heading", name="Leave", exact=True).wait_for()
     page.get_by_text("Casual leave (CL)").first.wait_for()
     page.get_by_text("Leave request").first.wait_for()  # the request filed from chat
-    _shot(page, "09_leave")
+    _settled_shot(page, "09_leave")
     page.get_by_role("link", name="Runs").click()
     page.get_by_role("heading", name="Runs").wait_for()
     page.get_by_role("row").nth(1).click()
     page.get_by_text("What happened").wait_for()
     page.get_by_text("Hash-chained").wait_for()
-    _shot(page, "10_run_detail")
+    _settled_shot(page, "10_run_detail")
 
 
 def test_hr_sees_onboarding_and_exit_journeys(page: Page, web_url: str) -> None:
@@ -89,8 +97,8 @@ def test_hr_sees_onboarding_and_exit_journeys(page: Page, web_url: str) -> None:
     page.goto(f"{web_url}/onboarding")
     page.get_by_role("heading", name="Onboarding").wait_for()
     page.get_by_role("tab", name=re.compile("Not started")).click()
-    _shot(page, "11_onboarding_hr")
+    _settled_shot(page, "11_onboarding_hr")
     page.goto(f"{web_url}/exit")
     page.get_by_role("heading", name="Resignation and exit").wait_for()
     assert page.get_by_text("All exits").is_visible()
-    _shot(page, "12_exit_hr")
+    _settled_shot(page, "12_exit_hr")
