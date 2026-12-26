@@ -1,48 +1,66 @@
 # Model gateway configuration. Changing a provider or model is an edit here, never a code change.
-# Docs: docs/MODELS.md. Prices are LIST prices in USD per million tokens, entered on the date in
-# price_table_version; the cost ledger stores the version with every call so re-pricing is auditable.
-price_table_version: "2026-12-A"
-fx_inr_per_usd: 90.0            # input, not measured; update when you re-base the projection
+# Docs: docs/MODELS.md.
+#
+# Prices are LIST prices in USD per million tokens as published or reported on the date in
+# `price_table_version`; the cost ledger stores that version with every call so re-pricing is
+# auditable. `price_confidence` says how a price was obtained: `official` (read on the provider's
+# own pricing page), `third_party` (a tracker or blog; verify before relying on a projection),
+# `unverified` (a placeholder), or `free` (local compute only). Catalogues were checked live on
+# 2026-12-27: Groq no longer serves Llama 3.x, and Gemini 2.5 models are closed to new users, so
+# the hosted entries below are the ones that answered on that date.
+price_table_version: "2026-12-B"
+fx_inr_per_usd: 90.0            # an input, not a measurement; update when you re-base the projection
 default_hardware_profile: ram_4gb
 
 providers:
   ollama:
     type: ollama
     base_url_env: OLLAMA_BASE_URL
-    hosting: { region: IN, location: "this laptop (local, no data leaves the machine)", production_ok: true }
+    timeout_seconds: 240          # a cold start on a 4 GB class laptop took 83 s (measured)
+    hosting: { region: IN, location: "this machine (local; no data leaves it)", production_ok: true }
+    verified_on: "2026-12-27"
   groq:
     type: openai_compatible
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
-    hosting: { region: US, location: "Groq cloud (US data centres)", tier: free, production_ok: false,
-               note: "free tier; not India-hosted; synthetic data only" }
+    timeout_seconds: 60
+    hosting: { region: US, location: "GroqCloud (US data centres)", tier: free, production_ok: false,
+               note: "free tier, rate-limited (8k tokens/min observed on gpt-oss-20b); not India-hosted; synthetic data only" }
+    verified_on: "2026-12-27"
   gemini:
     type: gemini
     base_url: https://generativelanguage.googleapis.com/v1beta
     api_key_env: GEMINI_API_KEY
     api_key_env_fallback: GEMINI_API_KEY_2
+    timeout_seconds: 90
     hosting: { region: GLOBAL, location: "Google AI Studio free tier (no region guarantee)", tier: free,
                production_ok: false,
                note: "unpaid tier may use prompts to improve Google products: synthetic data only" }
+    verified_on: "2026-12-27"
   custom:
     type: openai_compatible
     base_url_env: CUSTOM_LLM_BASE_URL
     api_key_env: CUSTOM_LLM_API_KEY
+    timeout_seconds: 60
     hosting: { region: UNKNOWN, location: "your OpenAI-compatible endpoint (set region here)", production_ok: false }
 
 models:
-  # ---- local open-weight (Ollama) ----
+  # ---- local open-weight (Ollama). Licence per exact size: Qwen2.5 1.5B/7B/14B are Apache-2.0
+  #      (the 3B and 72B variants carry the Qwen Research / Qwen licence instead). ----
   qwen2.5-1.5b-local:
     provider: ollama
     name: qwen2.5:1.5b
     params_b: 1.5
     quantisation: Q4_K_M
+    approx_download_gb: 1.0
     context_window: 32768
     max_tokens: 600
     temperature: 0.1
     price_usd_per_mtok: { in: 0.0, out: 0.0 }
+    price_confidence: free
     compute_inr_per_second: 0.0008      # laptop power + amortisation estimate (docs/MODELS.md)
-    licence: Apache-2.0                 # Qwen2.5 1.5B model card (Apache-2.0; 3B and 72B differ)
+    licence: Apache-2.0
+    licence_source: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct (LICENSE file)"
     licence_verified_on: "2026-12-26"
     allowed_data_classes: [P0, P1, P2]
   qwen2.5-7b-local:
@@ -50,12 +68,15 @@ models:
     name: qwen2.5:7b
     params_b: 7
     quantisation: Q4_K_M
+    approx_download_gb: 4.7
     context_window: 32768
     max_tokens: 800
     temperature: 0.1
     price_usd_per_mtok: { in: 0.0, out: 0.0 }
+    price_confidence: free
     compute_inr_per_second: 0.0012
     licence: Apache-2.0
+    licence_source: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct (LICENSE file)"
     licence_verified_on: "2026-12-26"
     allowed_data_classes: [P0, P1, P2]
   qwen2.5-14b-local:
@@ -63,90 +84,152 @@ models:
     name: qwen2.5:14b
     params_b: 14
     quantisation: Q4_K_M
+    approx_download_gb: 9.0
     context_window: 32768
     max_tokens: 800
     temperature: 0.1
     price_usd_per_mtok: { in: 0.0, out: 0.0 }
+    price_confidence: free
     compute_inr_per_second: 0.0020
     licence: Apache-2.0
+    licence_source: "https://huggingface.co/Qwen/Qwen2.5-14B-Instruct (LICENSE file)"
     licence_verified_on: "2026-12-26"
     allowed_data_classes: [P0, P1, P2]
-  # ---- hosted (free tiers; demo-only) ----
-  llama-3.1-8b-groq:
+
+  # ---- hosted, free tiers (demo-only; see providers.*.hosting) ----
+  gpt-oss-20b-groq:
     provider: groq
-    name: llama-3.1-8b-instant
-    context_window: 131072
-    max_tokens: 600
-    temperature: 0.1
-    price_usd_per_mtok: { in: 0.05, out: 0.08 }
-    free_credit_balance_usd: 0.0        # free tier is rate-limited, not credit-based
-    licence: "Llama 3.1 Community License"
-    allowed_data_classes: [P0, P1, P2]
-  llama-3.3-70b-groq:
-    provider: groq
-    name: llama-3.3-70b-versatile
+    name: openai/gpt-oss-20b
+    params_b: 21                        # mixture of experts, ~3.6B active
     context_window: 131072
     max_tokens: 800
     temperature: 0.1
-    price_usd_per_mtok: { in: 0.59, out: 0.79 }
-    licence: "Llama 3.3 Community License"
+    extra: { reasoning_effort: low }    # reasoning tokens are billed as output; JSON mode needs headroom (measured)
+    price_usd_per_mtok: { in: 0.075, out: 0.30 }
+    price_confidence: third_party
+    price_source: "morphllm.com/groq-pricing and aistrikeforce.com (Sep-Nov 2026); plugsky.com reported 0.17/0.36 in Dec 2026"
+    licence: "Apache-2.0 weights + OpenAI gpt-oss usage policy"
+    licence_source: "https://openai.com/index/gpt-oss-model-card ; https://help.openai.com/en/articles/11870455"
+    licence_verified_on: "2026-12-27"
     allowed_data_classes: [P0, P1, P2]
-  gemini-2.5-flash-lite:
-    provider: gemini
-    name: gemini-2.5-flash-lite
-    context_window: 1048576
-    max_tokens: 800
-    temperature: 0.1
-    price_usd_per_mtok: { in: 0.10, out: 0.40 }
-    licence: "Google Gemini API Terms"
-    allowed_data_classes: [P0, P1, P2]
-  gemini-2.5-flash:
-    provider: gemini
-    name: gemini-2.5-flash
-    context_window: 1048576
+  gpt-oss-120b-groq:
+    provider: groq
+    name: openai/gpt-oss-120b
+    params_b: 117                       # mixture of experts, ~5.1B active
+    context_window: 131072
     max_tokens: 1000
     temperature: 0.1
-    price_usd_per_mtok: { in: 0.30, out: 2.50 }
-    licence: "Google Gemini API Terms"
+    extra: { reasoning_effort: low }
+    price_usd_per_mtok: { in: 0.15, out: 0.60 }
+    price_confidence: third_party
+    price_source: "morphllm.com/groq-pricing (Nov 2026); plugsky.com reported 0.33/0.71 in Dec 2026"
+    licence: "Apache-2.0 weights + OpenAI gpt-oss usage policy"
+    licence_source: "https://openai.com/index/gpt-oss-model-card"
+    licence_verified_on: "2026-12-27"
     allowed_data_classes: [P0, P1, P2]
-  gemini-2.5-pro:
+  qwen3.8-27b-groq:
+    provider: groq
+    name: qwen/qwen3.8-27b
+    params_b: 27
+    context_window: 131072
+    max_tokens: 1000
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.80, out: 4.00 }
+    price_confidence: third_party
+    price_source: "klymentiev.com/blog/groq-pricing (Dec 2026)"
+    licence: "Apache-2.0 (Qwen3.8-27B; Qwen3.8-Max is a different, non-open licence)"
+    licence_source: "alibabacloud.com/blog/603463 ; eweek.com coverage of the Qwen3.8 release"
+    licence_verified_on: "2026-12-27"
+    allowed_data_classes: [P0, P1, P2]
+  gemini-3.5-flash-lite:
     provider: gemini
-    name: gemini-2.5-pro
+    name: gemini-3.5-flash-lite
+    context_window: 1048576
+    max_tokens: 800
+    temperature: 0.1
+    price_usd_per_mtok: { in: 0.30, out: 2.50 }
+    price_confidence: third_party
+    price_source: "cloudzero.com/blog/gemini-pricing and benchlm.ai (May-Dec 2026)"
+    licence: "Google Gemini API Additional Terms of Service"
+    licence_source: "https://ai.google.dev/gemini-api/terms"
+    licence_verified_on: "2026-12-27"
+    allowed_data_classes: [P0, P1, P2]
+  gemini-3.5-flash:
+    provider: gemini
+    name: gemini-3.5-flash
     context_window: 1048576
     max_tokens: 1200
     temperature: 0.1
-    price_usd_per_mtok: { in: 1.25, out: 10.00 }
-    licence: "Google Gemini API Terms"
+    extra: { thinking_level: minimal }  # thinking tokens are billed as output; the alias served gemini-3.6-flash on 2026-12-27
+    price_usd_per_mtok: { in: 1.50, out: 9.00 }
+    price_confidence: third_party
+    price_source: "cloudzero.com/blog/gemini-pricing (May 2026)"
+    licence: "Google Gemini API Additional Terms of Service"
+    licence_source: "https://ai.google.dev/gemini-api/terms"
+    licence_verified_on: "2026-12-27"
     allowed_data_classes: [P0, P1, P2]
+  gemini-3.1-pro-preview:
+    provider: gemini
+    name: gemini-3.1-pro-preview
+    enabled: false                      # answered HTTP 429 "exceeded your current quota" on the free tier (2026-12-27): needs billing
+    context_window: 1048576
+    max_tokens: 1500
+    temperature: 0.1
+    price_usd_per_mtok: { in: 2.00, out: 12.00 }
+    price_confidence: unverified
+    price_source: "placeholder; read https://ai.google.dev/pricing before enabling"
+    licence: "Google Gemini API Additional Terms of Service"
+    licence_source: "https://ai.google.dev/gemini-api/terms"
+    licence_verified_on: "2026-12-27"
+    allowed_data_classes: [P0, P1, P2]
+    note: "frontier option for T3 once a paid key exists; enabling it is this one-line edit"
 
-# Tiers. T0 is code (no model). The hardware profile decides which local model fills T1.
+# Tiers. T0 is code (rules, no model). The hardware profile decides which local model fills T1.
+# A tier's chain is primary first, then failover in order; the gateway moves on when a model is
+# missing, rate-limited, erroring, disabled, over budget or not allowed for the data classes.
 tiers:
   T1:
     description: "small model: extraction, classification, short drafts, grounded answers"
     primary: "@profile.local_t1"          # resolved from config/hardware_profiles.yaml
-    failover: [llama-3.1-8b-groq, gemini-2.5-flash-lite]
+    failover: [gpt-oss-20b-groq, gemini-3.5-flash-lite]
     min_confidence: 0.85
   T2:
     description: "mid model: retry after a T1 miss with more context"
-    primary: llama-3.3-70b-groq
-    failover: [gemini-2.5-flash]
+    primary: gpt-oss-120b-groq
+    failover: [qwen3.8-27b-groq, gemini-3.5-flash-lite]
     min_confidence: 0.75
   T3:
-    description: "frontier: rare multi-document conflict reasoning, only when budget remains"
-    primary: gemini-2.5-pro
-    failover: []
+    description: "largest available: rare multi-document conflict reasoning, only when budget remains"
+    primary: gemini-3.5-flash
+    failover: [gpt-oss-120b-groq]
     allowed_task_classes: [complex]
+    note: "no frontier model is reachable on free tiers; gemini-3.1-pro-preview is defined above (disabled) for paid keys"
 
 embeddings:
-  model: BAAI/bge-small-en-v1.5        # FastEmbed (ONNX, CPU), 384 dimensions, MIT
+  model: BAAI/bge-small-en-v1.5        # FastEmbed (ONNX, CPU), 384 dimensions, MIT; 23 s first load incl. download (measured)
   dimensions: 384
   compute_inr_per_second: 0.0003
+  licence: MIT
 
 budgets:
-  default_run_budget_inr: 3.00
+  default_run_budget_inr: 3.00         # a run pauses for a human when its measured cost passes this
   per_call_max_tokens_hard_cap: 1500
+  daily_hosted_budget_inr: 150.00      # list-price value of hosted calls per day; past it, hosted models are skipped
+  hosted_requests_per_minute: 20       # soft limit; the gateway fails over on HTTP 429 instead of waiting
 
 egress:
-  region_allow_production: [IN]
+  region_allow_production: [IN]        # in PEOPLEOS_MODE=production only providers hosted here may be called
   log_masked_payloads: true
   never_send: [AADHAAR, PAN, BANK, PHONE_IN, ADDRESS, DOB, SALARY, HEALTH, COMPLAINT, ID_LAST4, DOCUMENT_IMAGE]
+  tokenise_keys: [first_name, last_name, name, full_name, display_name, email, emp_id, user_id, manager_name, candidate_name, cand_id]
+  drop_keys: [aadhaar, pan, ifsc, bank_account, account_number, uan, pf_number, phone, mobile, address,
+              dob, date_of_birth, birth_date, monthly_gross_inr, annual_ctc_inr, salary, ctc, gross, basic,
+              compensation, pay, amount_inr, buyout_inr, gratuity_inr, encashment_inr, health, medical,
+              diagnosis, complaint, grievance, password, password_hash, token, secret, api_key]
+  drop_key_suffixes: [_last4, _enc, _hash, _secret]
+  vault_ttl: P7D                       # name-token mapping lives this long, then `pii_token_vault` rows are purged
+
+calibration:
+  bins: 10                             # confidence histogram bins for the calibration curve
+  min_samples_per_model: 20            # below this, raw confidence is used and marked uncalibrated
+  eval_sets: config/eval

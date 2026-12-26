@@ -32,7 +32,8 @@ test-results/
 blob-report/
 
 # ---- Models, caches and large binaries ----
-models/
+/models/                      # downloaded weights only; the Python package peopleos/kernel/models is code
+!peopleos/kernel/models/
 *.gguf
 *.onnx
 *.safetensors
