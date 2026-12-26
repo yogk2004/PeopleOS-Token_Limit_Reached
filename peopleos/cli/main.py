@@ -333,6 +333,7 @@ def _register_optional_groups() -> None:
     """Later phases register their command groups here (kept lazy so a broken module never hides the CLI)."""
     for mod_name in (
         "peopleos.cli.run",
+        "peopleos.cli.policies",
         "peopleos.cli.hardware",
         "peopleos.cli.models",
         "peopleos.cli.packs",
