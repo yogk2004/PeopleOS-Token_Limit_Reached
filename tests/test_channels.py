@@ -19,7 +19,7 @@ from peopleos.kernel.notify import notify, preferred_channels
 
 pytestmark = pytest.mark.db
 FIX = Path(__file__).parent / "fixtures" / "channels"
-SECRET = "test-signing-secret"
+SECRET = "test-signing-secret"  # pragma: allowlist secret
 
 
 def _fixture(name: str) -> dict:
@@ -257,7 +257,7 @@ def test_slack_events_endpoint_verifies_then_answers_the_challenge(
         content=body,
         headers={**_sign(body), "content-type": "application/json"},
     )
-    assert ok.status_code == 200 and ok.json()["challenge"].startswith("3eZbrw1aBm2")
+    assert ok.status_code == 200 and ok.json()["challenge"] == "challenge-echo-test-1234"
     bad = client.post(
         "/api/channels/slack/events", content=body, headers={"content-type": "application/json"}
     )
