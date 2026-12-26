@@ -113,6 +113,20 @@ putting that provider on a cooldown (`retry-after`, or `rate_limit_cooldown_seco
 over; `peopleos models eval` paces hosted calls to `hosted_requests_per_minute` and waits out a
 429 instead of discarding the example.
 
+Measured accuracy on the two labelled synthetic sets (`peopleos models eval`, same prompts, same
+day, through the gateway; the hosted run paced to 10 requests/min):
+
+| Model | intent (40) | doc_verifier (24) | mean latency | p95 | INR paid / list for both sets |
+|-------|-------------|-------------------|--------------|-----|-------------------------------|
+| qwen2.5:1.5b (local T1, `ram_4gb`) | 22/40 = 55.0% | 10/24 = 41.7% | 894 / 1273 ms | 1031 ms | 0.0286 compute / same |
+| openai/gpt-oss-20b (Groq, T1 failover) | 34/40 = 85.0% | 16/24 = 66.7% | 399 / 366 ms | 470 / 499 ms | 0 / 0.2193 |
+
+The hosted 20B model is 30 points better on intent and 25 on document features, at a list cost
+of about 0.34 paise per call. That is the trade the tiering makes explicit: the 1.5B model is
+free and local but its calibrated confidence on these tasks sits far below the 0.85 T1 gate, so
+most such steps escalate; on `ram_8gb` the 7B model is the lever to measure next. These numbers
+are from 40 and 24 examples and move by several points between runs.
+
 Two findings shaped the config: Groq's `json_object` mode fails with `json_validate_failed` when
 gpt-oss spends the whole token budget on reasoning (hence `reasoning_effort: low` and 800 output
 tokens), and Gemini 2.5 models are closed to new users, so only 3.x names are configured.
