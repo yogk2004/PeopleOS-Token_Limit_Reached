@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from peopleos import __version__
-from peopleos.api.routers import audit, auth, controls, events, health, runs, tasks
+from peopleos.api.routers import audit, auth, controls, events, health, models, runs, tasks
 from peopleos.kernel.errors import (
     ConfigError,
     DatabaseUnavailable,
@@ -79,6 +79,7 @@ def create_app() -> FastAPI:
         health.router,
         auth.router,
         tasks.router,
+        models.router,
         runs.router,
         events.router,
         audit.router,
