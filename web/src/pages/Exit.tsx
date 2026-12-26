@@ -87,7 +87,7 @@ export function ExitPage() {
   return (
     <>
       <PageHeader eyebrow="Resignation & exit" title="Resignation and exit" lead="Acceptance, release date and the final payment are reserved decisions made by named people with re-authentication. Notice, encashment, gratuity and the T-minus settlement timeline come from rules." actions={<Button variant="secondary" onClick={() => void load()}>Refresh</Button>} />
-      <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
           <Card eyebrow="Reserved decision" title="Resign" animate={false}>
             {me?.emp_id ? (
@@ -128,8 +128,8 @@ export function ExitPage() {
               columns={[
                 { key: "who", header: "Leaver", render: (r) => <span className="font-semibold text-ink">{r.name_token ?? r.subject_id}</span> },
                 { key: "title", header: "Role", render: (r) => r.title ?? "–" },
-                { key: "lwd", header: "Last working day", mono: true, render: (r) => fmtDate(r.last_working_day) },
-                { key: "due", header: "Settlement due", mono: true, render: (r) => fmtDate(r.settlement_due) },
+                { key: "lwd", header: "Last working day", mono: true, nowrap: true, render: (r) => fmtDate(r.last_working_day) },
+                { key: "due", header: "Settlement due", mono: true, nowrap: true, render: (r) => fmtDate(r.settlement_due) },
                 { key: "fnf", header: "F&F draft", render: (r) => (r.fnf_components ? <Badge tone="info">{r.fnf_components.length} components</Badge> : "–") },
                 { key: "released", header: "Paid", render: (r) => (r.released === "true" ? <Badge tone="ok">released</Badge> : <Badge tone="neutral">pending</Badge>) },
                 { key: "reserved", header: "Reserved decisions", align: "right", mono: true, render: (r) => r.reserved_decisions },

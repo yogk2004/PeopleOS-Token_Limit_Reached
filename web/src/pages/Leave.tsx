@@ -94,7 +94,7 @@ export function LeavePage() {
           ))}
         </motion.div>
       )}
-      <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
         <Card eyebrow="Request" title="Ask for leave" animate={false}>
           {me?.emp_id ? (
             <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
@@ -122,7 +122,7 @@ export function LeavePage() {
               empty={<EmptyState title="No requests yet" body="Submit one on the left or say “2 days casual leave from Monday” in Chat." />}
               columns={[
                 { key: "what", header: "Leave", render: (r) => <span className="font-semibold text-ink">{r.plan?.leave_name ?? r.plan?.leave_type ?? "–"}</span> },
-                { key: "dates", header: "Dates", mono: true, render: (r) => `${fmtDate(r.plan?.from_date)} → ${fmtDate(r.plan?.to_date)}` },
+                { key: "dates", header: "Dates", mono: true, nowrap: true, render: (r) => `${fmtDate(r.plan?.from_date)} → ${fmtDate(r.plan?.to_date)}` },
                 { key: "days", header: "Working days", align: "right", mono: true, render: (r) => r.plan?.working_days ?? "–" },
                 ...(isHr ? [{ key: "who", header: "Employee", mono: true, render: (r: LeaveRequestRow) => r.subject_id }] : []),
                 { key: "decision", header: "Decision", render: (r) => <Badge tone={r.decision === "auto_approve_by_rule" ? "ok" : r.decision === "exception" ? "warn" : "info"}>{(r.decision ?? "pending").replace(/_/g, " ")}</Badge> },

@@ -56,7 +56,7 @@ export function RunDetailPage() {
         <StatTile label="Open tasks" value={open_tasks.length} hint="waiting on named people" />
       </div>
       {run.error && <p role="alert" className="mb-4 rounded-md bg-danger-500/10 px-3 py-2 text-sm text-danger-700">{run.error}</p>}
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <Card eyebrow="Steps" title="What happened" animate={false}>
           <Timeline events={events} />
         </Card>

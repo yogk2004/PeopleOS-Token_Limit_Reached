@@ -9,6 +9,8 @@ export interface Column<T> {
   align?: "left" | "right";
   width?: string;
   mono?: boolean;
+  /** keep the cell on one line (dates, ids) */
+  nowrap?: boolean;
 }
 
 export interface DataTableProps<T> {
@@ -56,7 +58,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, loading
               className={cn("border-b border-line last:border-b-0", onRowClick && "cursor-pointer hover:bg-surface-2 focus:bg-surface-2 focus:outline-none")}
             >
               {columns.map((c) => (
-                <td key={c.key} className={cn("px-3 align-middle", dense ? "py-1.5" : "py-2.5", c.align === "right" && "text-right", c.mono && "num")}>
+                <td key={c.key} className={cn("px-3 align-middle", dense ? "py-1.5" : "py-2.5", c.align === "right" && "text-right", c.mono && "num", c.nowrap && "whitespace-nowrap")}>
                   {c.render(row)}
                 </td>
               ))}

@@ -101,7 +101,7 @@ export function OnboardingPage() {
             columns={[
               { key: "who", header: "Joiner", render: (r) => <span className="font-semibold text-ink">{r.name_token}</span> },
               { key: "title", header: "Role", render: (r) => r.title },
-              { key: "join", header: "Join date", mono: true, render: (r) => fmtDate(r.join_date) },
+              { key: "join", header: "Join date", mono: true, nowrap: true, render: (r) => fmtDate(r.join_date) },
               { key: "go", header: "", align: "right", render: (r) => <Button size="sm" onClick={() => void start(r.emp_id)}>Start journey</Button> },
             ]}
           />
