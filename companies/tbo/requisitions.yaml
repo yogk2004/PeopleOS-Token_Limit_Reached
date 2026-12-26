@@ -1,0 +1,292 @@
+requisitions:
+- req_id: REQ-2026-001
+  title: SDE2, Booking Engine
+  department: engineering
+  team: Booking Engine
+  level_key: L2
+  hiring_manager_email: meera.rao@tbo.example
+  recruiter_email: tara.bose@tbo.example
+  criteria:
+  - key: years_experience
+    label: Years of experience
+    weight: 0.3
+    type: range
+    min: 2
+    ideal: 4
+    max: 7
+  - key: skills
+    label: Skills match
+    weight: 0.4
+    type: overlap
+    required:
+    - python
+    - postgresql
+    - apis
+    nice:
+    - docker
+    - kafka
+  - key: education_level
+    label: Education
+    weight: 0.1
+    type: ordinal
+    order:
+    - diploma
+    - bachelor
+    - master
+    - phd
+    min: bachelor
+  - key: notice_days
+    label: Availability (notice days)
+    weight: 0.1
+    type: lower_better
+    max: 90
+  - key: domain_experience_years
+    label: Travel-trade domain experience
+    weight: 0.1
+    type: range
+    min: 0
+    ideal: 2
+    max: 6
+  status: open
+- req_id: REQ-2026-002
+  title: SDE3, Payments
+  department: engineering
+  team: Payments
+  level_key: L3
+  hiring_manager_email: timothy.sane@tbo.example
+  recruiter_email: tara.bose@tbo.example
+  criteria:
+  - key: years_experience
+    label: Years of experience
+    weight: 0.3
+    type: range
+    min: 5
+    ideal: 7
+    max: 10
+  - key: skills
+    label: Skills match
+    weight: 0.4
+    type: overlap
+    required:
+    - java
+    - microservices
+    - postgresql
+    nice:
+    - kubernetes
+    - aws
+  - key: education_level
+    label: Education
+    weight: 0.1
+    type: ordinal
+    order:
+    - diploma
+    - bachelor
+    - master
+    - phd
+    min: bachelor
+  - key: notice_days
+    label: Availability (notice days)
+    weight: 0.1
+    type: lower_better
+    max: 90
+  - key: domain_experience_years
+    label: Travel-trade domain experience
+    weight: 0.1
+    type: range
+    min: 0
+    ideal: 2
+    max: 6
+  status: open
+- req_id: REQ-2026-003
+  title: Sales Executive, West
+  department: sales
+  team: West
+  level_key: L2
+  hiring_manager_email: imran.qureshi@tbo.example
+  recruiter_email: tara.bose@tbo.example
+  criteria:
+  - key: years_experience
+    label: Years of experience
+    weight: 0.3
+    type: range
+    min: 1
+    ideal: 3
+    max: 6
+  - key: skills
+    label: Skills match
+    weight: 0.4
+    type: overlap
+    required:
+    - b2b_sales
+    - travel_trade
+    nice:
+    - crm
+    - key_accounts
+  - key: education_level
+    label: Education
+    weight: 0.1
+    type: ordinal
+    order:
+    - diploma
+    - bachelor
+    - master
+    - phd
+    min: bachelor
+  - key: notice_days
+    label: Availability (notice days)
+    weight: 0.1
+    type: lower_better
+    max: 90
+  - key: domain_experience_years
+    label: Travel-trade domain experience
+    weight: 0.1
+    type: range
+    min: 0
+    ideal: 2
+    max: 6
+  status: open
+- req_id: REQ-2026-004
+  title: Hotel Contracting Manager
+  department: supply
+  team: Hotel Contracting
+  level_key: L6
+  hiring_manager_email: ikbal.shroff@tbo.example
+  recruiter_email: tara.bose@tbo.example
+  criteria:
+  - key: years_experience
+    label: Years of experience
+    weight: 0.3
+    type: range
+    min: 5
+    ideal: 8
+    max: 12
+  - key: skills
+    label: Skills match
+    weight: 0.4
+    type: overlap
+    required:
+    - hotel_contracting
+    - negotiation
+    nice:
+    - pricing
+    - vendor_management
+  - key: education_level
+    label: Education
+    weight: 0.1
+    type: ordinal
+    order:
+    - diploma
+    - bachelor
+    - master
+    - phd
+    min: bachelor
+  - key: notice_days
+    label: Availability (notice days)
+    weight: 0.1
+    type: lower_better
+    max: 90
+  - key: domain_experience_years
+    label: Travel-trade domain experience
+    weight: 0.1
+    type: range
+    min: 0
+    ideal: 2
+    max: 6
+  status: open
+- req_id: REQ-2026-005
+  title: Payroll Analyst
+  department: finance
+  team: Payroll
+  level_key: L3
+  hiring_manager_email: nisha.verma@tbo.example
+  recruiter_email: tara.bose@tbo.example
+  criteria:
+  - key: years_experience
+    label: Years of experience
+    weight: 0.3
+    type: range
+    min: 2
+    ideal: 4
+    max: 8
+  - key: skills
+    label: Skills match
+    weight: 0.4
+    type: overlap
+    required:
+    - payroll
+    - statutory_compliance
+    - excel
+    nice:
+    - hris
+  - key: education_level
+    label: Education
+    weight: 0.1
+    type: ordinal
+    order:
+    - diploma
+    - bachelor
+    - master
+    - phd
+    min: bachelor
+  - key: notice_days
+    label: Availability (notice days)
+    weight: 0.1
+    type: lower_better
+    max: 90
+  - key: domain_experience_years
+    label: Travel-trade domain experience
+    weight: 0.1
+    type: range
+    min: 0
+    ideal: 2
+    max: 6
+  status: open
+- req_id: REQ-2026-006
+  title: Data Engineer
+  department: engineering
+  team: Data
+  level_key: L2
+  hiring_manager_email: indrajit.iyengar@tbo.example
+  recruiter_email: tara.bose@tbo.example
+  criteria:
+  - key: years_experience
+    label: Years of experience
+    weight: 0.3
+    type: range
+    min: 2
+    ideal: 4
+    max: 7
+  - key: skills
+    label: Skills match
+    weight: 0.4
+    type: overlap
+    required:
+    - python
+    - data_pipelines
+    - kafka
+    nice:
+    - aws
+    - postgresql
+  - key: education_level
+    label: Education
+    weight: 0.1
+    type: ordinal
+    order:
+    - diploma
+    - bachelor
+    - master
+    - phd
+    min: bachelor
+  - key: notice_days
+    label: Availability (notice days)
+    weight: 0.1
+    type: lower_better
+    max: 90
+  - key: domain_experience_years
+    label: Travel-trade domain experience
+    weight: 0.1
+    type: range
+    min: 0
+    ideal: 2
+    max: 6
+  status: open

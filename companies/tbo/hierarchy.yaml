@@ -1,0 +1,43 @@
+# Career ladders and bands for the synthetic TBO tenant.
+# Rules reference LEVEL KEYS and BAND KEYS only, never titles, so a ladder can be swapped without
+# touching any rule or code. Switch the active ladder in org.yaml and re-seed.
+schema_version: 1
+
+ladders:
+  sde:
+    name: Software engineering ladder
+    levels:
+      - { key: L1, title: SDE1,               band: B1 }
+      - { key: L2, title: SDE2,               band: B2 }
+      - { key: L3, title: SDE3,               band: B3 }
+      - { key: L4, title: Staff Engineer,     band: B4 }
+      - { key: L5, title: Principal Engineer, band: B5 }
+  mts:
+    name: Member of technical staff ladder
+    levels:
+      - { key: L1, title: ATMS,      band: B1 }
+      - { key: L2, title: MTS,       band: B2 }
+      - { key: L3, title: SMTS,      band: B3 }
+      - { key: L4, title: PMTS,      band: B4 }
+      - { key: L5, title: Architect, band: B5 }
+  l10:
+    name: Ten-level corporate ladder
+    levels:
+      - { key: L1,  title: L1 Associate,          band: B1 }
+      - { key: L2,  title: L2 Analyst,            band: B1 }
+      - { key: L3,  title: L3 Senior Analyst,     band: B2 }
+      - { key: L4,  title: L4 Specialist,         band: B2 }
+      - { key: L5,  title: L5 Lead,               band: B3 }
+      - { key: L6,  title: L6 Manager,            band: B3 }
+      - { key: L7,  title: L7 Senior Manager,     band: B4 }
+      - { key: L8,  title: L8 Director,           band: B4 }
+      - { key: L9,  title: L9 Vice President,     band: B5 }
+      - { key: L10, title: L10 Chief Officer,     band: B5 }
+
+# Bands carry every policy quantity. Band keys are shared by all ladders.
+bands:
+  B1: { name: Associate,    notice_days: 30, probation_days: 90,  asset_bundle: standard,  leave_policy: standard, approval_limit_inr: 25000,   can_manage: false }
+  B2: { name: Professional, notice_days: 30, probation_days: 90,  asset_bundle: standard,  leave_policy: standard, approval_limit_inr: 50000,   can_manage: true }
+  B3: { name: Senior,       notice_days: 60, probation_days: 90,  asset_bundle: pro,       leave_policy: standard, approval_limit_inr: 100000,  can_manage: true }
+  B4: { name: Lead,         notice_days: 60, probation_days: 180, asset_bundle: pro,       leave_policy: senior,   approval_limit_inr: 250000,  can_manage: true }
+  B5: { name: Executive,    notice_days: 90, probation_days: 180, asset_bundle: executive, leave_policy: senior,   approval_limit_inr: 1000000, can_manage: true }

@@ -1,0 +1,110 @@
+# Synthetic TBO tenant: company shape, departments, approval chains and named role holders.
+# Everything here is fictional. Edit, run `peopleos company validate`, then `peopleos seed --reset`.
+schema_version: 1
+
+company:
+  id: tbo
+  name: TBO (synthetic demo tenant)
+  short_name: TBO
+  country: IN
+  region: IN
+  currency: INR
+  email_domain: tbo.example
+  headcount_target: 1800          # brief: 1,795+ members
+  locations: [Gurugram, Mumbai, Bengaluru, Delhi, Pune, Hyderabad, Chennai, Kolkata]
+
+ladders:
+  default: sde                    # active ladder for the `engineering` and `product` families
+  by_family:
+    engineering: sde
+    product: sde
+    default: l10                  # every other family uses the ten-level ladder
+
+holidays_file: holidays.yaml
+
+departments:
+  - { key: engineering, name: Engineering,            share: 0.30, cost_centre: CC-100, family: engineering,
+      teams: [Platform, Supplier APIs, Booking Engine, Payments, Mobile, Data, SRE, Quality Engineering] }
+  - { key: product,     name: Product,                share: 0.06, cost_centre: CC-110, family: product,
+      teams: [Hotels, Flights, Growth, Design] }
+  - { key: sales,       name: Sales,                  share: 0.18, cost_centre: CC-200, family: sales,
+      teams: [North, South, East, West, Key Accounts, Inside Sales] }
+  - { key: supply,      name: Supply and Contracting, share: 0.14, cost_centre: CC-210, family: supply,
+      teams: [Hotel Contracting, Air Contracting, Destination Services, Supplier Onboarding] }
+  - { key: finance,     name: Finance,                share: 0.06, cost_centre: CC-300, family: corporate,
+      teams: [Accounts Payable, Accounts Receivable, Treasury, FP&A, Payroll] }
+  - { key: hr,          name: People (HR),            share: 0.04, cost_centre: CC-310, family: corporate,
+      teams: [HR Business Partners, Talent Acquisition, HR Operations, Learning, Compliance and Legal] }
+  - { key: it,          name: IT,                     share: 0.05, cost_centre: CC-320, family: corporate,
+      teams: [Service Desk, Infrastructure, Security, Workplace Tech] }
+  - { key: admin,       name: Admin and Facilities,   share: 0.05, cost_centre: CC-330, family: corporate,
+      teams: [Facilities, Travel Desk, Front Office] }
+  - { key: operations,  name: Operations,             share: 0.12, cost_centre: CC-400, family: operations,
+      teams: [Customer Support, Fulfilment, Quality, Reconciliation] }
+
+# Level distribution used by the generator (share of people per band index 1..5).
+band_mix: { B1: 0.34, B2: 0.32, B3: 0.20, B4: 0.10, B5: 0.04 }
+
+asset_bundles:
+  standard:  { laptop: "ThinkPad E14 (standard)",       monitor: false, phone: false, access_card: true }
+  pro:       { laptop: "ThinkPad T14 (pro)",            monitor: true,  phone: false, access_card: true }
+  executive: { laptop: "MacBook Pro 14 (executive)",    monitor: true,  phone: true,  access_card: true }
+  overrides_by_family:          # engineers and product get the pro bundle from B1
+    engineering: { B1: pro, B2: pro }
+    product:     { B1: pro, B2: pro }
+
+leave_policies:
+  standard: { CL: 12, EL: 18, SL: 10, el_carry_forward_max: 30, el_encashment_max: 30 }
+  senior:   { CL: 12, EL: 24, SL: 10, el_carry_forward_max: 45, el_encashment_max: 45 }
+
+approval_chains:              # referenced by governance/reserved_decisions.yaml
+  resignation.accept: [reporting_manager, hr_bp]
+  statutory.signoff:  [finance_controller, hr_head]
+  hiring.final:       [hiring_manager, hr_head]
+  comp.change:        [reporting_manager, hr_head]
+  policy.exception:   [policy_owner]
+
+policy_owners:                # who owns exceptions in each policy domain
+  asset: it_head
+  leave: hr_head
+  wfh: reporting_manager
+  travel: finance_controller
+  onboarding: hr_head
+
+role_holders:                 # named people; the generator guarantees they exist
+  ceo: anand.krishnan@tbo.example
+  hr_head: kavya.iyer@tbo.example
+  it_head: dev.khanna@tbo.example
+  finance_controller: nisha.verma@tbo.example
+  compliance_lead: rohan.das@tbo.example
+  icc_officer: sunita.menon@tbo.example
+  admin_head: vikram.singh@tbo.example
+  hr_bp:
+    engineering: neha.kapoor@tbo.example
+    product: neha.kapoor@tbo.example
+    sales: farhan.ali@tbo.example
+    supply: farhan.ali@tbo.example
+    default: arjun.mehta@tbo.example
+
+# Demo personas (all share DEMO_PASSWORD from .env; passwords are never printed).
+demo_accounts:
+  - { email: anand.krishnan@tbo.example, first_name: Anand,  last_name: Krishnan, title: Chief Executive Officer, department: hr, team: HR Business Partners, level: L10, roles: [employee, manager], is_ceo: true }
+  - { email: kavya.iyer@tbo.example,     first_name: Kavya,  last_name: Iyer,     title: Head of HR,          department: hr, team: HR Business Partners, level: L9,  roles: [employee, manager, hr_ops, hr_head], manager: anand.krishnan@tbo.example }
+  - { email: arjun.mehta@tbo.example,    first_name: Arjun,  last_name: Mehta,    title: HR Operations Lead,  department: hr, team: HR Operations, level: L6, roles: [employee, manager, hr_ops], manager: kavya.iyer@tbo.example }
+  - { email: neha.kapoor@tbo.example,    first_name: Neha,   last_name: Kapoor,   title: HR Business Partner, department: hr, team: HR Business Partners, level: L6, roles: [employee, hr_ops], manager: kavya.iyer@tbo.example }
+  - { email: farhan.ali@tbo.example,     first_name: Farhan, last_name: Ali,      title: HR Business Partner, department: hr, team: HR Business Partners, level: L5, roles: [employee, hr_ops], manager: kavya.iyer@tbo.example }
+  - { email: tara.bose@tbo.example,      first_name: Tara,   last_name: Bose,     title: Talent Acquisition Lead, department: hr, team: Talent Acquisition, level: L6, roles: [employee, manager, recruiter], manager: kavya.iyer@tbo.example }
+  - { email: rohan.das@tbo.example,      first_name: Rohan,  last_name: Das,      title: Compliance and Legal Lead, department: hr, team: Compliance and Legal, level: L7, roles: [employee, compliance], manager: kavya.iyer@tbo.example }
+  - { email: sunita.menon@tbo.example,   first_name: Sunita, last_name: Menon,    title: ICC Presiding Officer, department: hr, team: Compliance and Legal, level: L7, roles: [employee, icc], manager: kavya.iyer@tbo.example }
+  - { email: dev.khanna@tbo.example,     first_name: Dev,    last_name: Khanna,   title: Head of IT,           department: it, team: Infrastructure, level: L9, roles: [employee, manager, it_owner, it_head], manager: anand.krishnan@tbo.example }
+  - { email: nisha.verma@tbo.example,    first_name: Nisha,  last_name: Verma,    title: Finance Controller,   department: finance, team: Payroll, level: L9, roles: [employee, manager, finance_owner, finance_controller], manager: anand.krishnan@tbo.example }
+  - { email: vikram.singh@tbo.example,   first_name: Vikram, last_name: Singh,    title: Head of Admin and Facilities, department: admin, team: Facilities, level: L8, roles: [employee, manager, admin_owner], manager: anand.krishnan@tbo.example }
+  - { email: suresh.iyengar@tbo.example, first_name: Suresh, last_name: Iyengar,  title: VP Engineering,       department: engineering, team: Platform, level: L5, roles: [employee, manager], manager: anand.krishnan@tbo.example }
+  - { email: meera.rao@tbo.example,      first_name: Meera,  last_name: Rao,      title: Engineering Manager,  department: engineering, team: Booking Engine, level: L4, roles: [employee, manager], manager: suresh.iyengar@tbo.example }
+  - { email: ravi.nair@tbo.example,      first_name: Ravi,   last_name: Nair,     title: SDE2,                 department: engineering, team: Booking Engine, level: L2, roles: [employee], manager: meera.rao@tbo.example, join_date: 2021-03-15 }
+  - { email: asha.pillai@tbo.example,    first_name: Asha,   last_name: Pillai,   title: SDE1,                 department: engineering, team: Booking Engine, level: L1, roles: [employee], manager: meera.rao@tbo.example, join_date: 2024-07-01 }
+  - { email: karan.malhotra@tbo.example, first_name: Karan,  last_name: Malhotra, title: SDE3,                 department: engineering, team: Booking Engine, level: L3, roles: [employee], manager: meera.rao@tbo.example, join_date: 2019-01-07 }
+  - { email: imran.qureshi@tbo.example,  first_name: Imran,  last_name: Qureshi,  title: Regional Sales Manager (West), department: sales, team: West, level: L7, roles: [employee, manager], manager: anand.krishnan@tbo.example }
+  - { email: pooja.desai@tbo.example,    first_name: Pooja,  last_name: Desai,    title: Sales Executive,      department: sales, team: West, level: L2, roles: [employee], manager: imran.qureshi@tbo.example, join_date: 2023-02-20 }
+  # New hire whose onboarding the demo runs (status preboarding; joins soon)
+  - { email: priya.sharma@tbo.example,   first_name: Priya,  last_name: Sharma,   title: SDE2,                 department: engineering, team: Booking Engine, level: L2, roles: [employee], manager: meera.rao@tbo.example, status: preboarding, join_date: "+21d" }
