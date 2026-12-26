@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from peopleos.api.deps import human, kernel
 from peopleos.kernel.bootstrap import Kernel
+from peopleos.kernel.db import DbContext
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.principal import Principal
 
@@ -37,6 +38,9 @@ def emit(
         )
         if not d.allowed:
             raise HTTPException(403, d.reason)
+    # The event bus is the system: the caller is recorded on the event, and the audit rows the
+    # ingestion writes (workflow starts, PDP decisions) are not limited by the caller's visibility.
+    with k.db.tx(ctx=DbContext.system()) as conn:
         runs = k.engine.ingest_event(
             conn, body.type, body.payload, event_id=body.event_id, principal=p
         )

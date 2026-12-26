@@ -632,7 +632,7 @@ class Engine:
             self._deny(conn, run, wf, sr, step, decision)
             return
         if decision.decision == "REQUIRE_HUMAN":
-            self._require_human(conn, run, sr, step, decision, names, run_principal)
+            self._require_human(conn, run, sr, step, decision, names, run_principal, action)
             return
 
         try:
@@ -1016,14 +1016,16 @@ class Engine:
         decision: PolicyDecision,
         names: dict[str, Any],
         run_principal: Principal,
+        action: str = "",
     ) -> None:
         subject = names["subject"]
         evidence = render(step.evidence, names) if step.evidence else {}
+        action = action or step.action or ""  # the resolved action: the step's own, or the skill's
         self.tasks.create(
             conn,
             kind="approval",
             title=step.title or decision.reason,
-            action=step.action or "",
+            action=action,
             decision=decision,
             subject_type=str(subject.get("type", "")),
             subject_id=str(subject.get("id", "")),
@@ -1036,7 +1038,7 @@ class Engine:
                 "evidence": evidence,
                 "inputs": render(step.inputs, names),
                 "steps": names["steps"],
-                "policy_domain": (step.action or "").split(".")[0],
+                "policy_domain": action.split(".")[0],
             },
             suggested_action=render(step.params, names) if step.params else None,
             run_id=run["run_id"],
