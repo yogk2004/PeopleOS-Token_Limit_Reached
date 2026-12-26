@@ -1,0 +1,34 @@
+{
+  "name": "peopleos-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "TBO PeopleOS web app (React + Vite + TypeScript + Tailwind + Motion). Versions are pinned exactly; nothing newer than 2026-12-19 without a stated reason (see LICENSES.md).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/fraunces": "5.3.2",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource-variable/manrope": "5.3.2",
+    "lucide-react": "1.94.0",
+    "motion": "15.0.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  },
+  "engines": { "node": ">=22" }
+}

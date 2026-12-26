@@ -1,0 +1,69 @@
+import type { ReactNode } from "react";
+import { cn } from "../lib/cn";
+import { EmptyState } from "./EmptyState";
+
+export interface Column<T> {
+  key: string;
+  header: ReactNode;
+  render: (row: T) => ReactNode;
+  align?: "left" | "right";
+  width?: string;
+  mono?: boolean;
+}
+
+export interface DataTableProps<T> {
+  columns: Array<Column<T>>;
+  rows: T[];
+  rowKey: (row: T) => string;
+  onRowClick?: (row: T) => void;
+  empty?: ReactNode;
+  loading?: boolean;
+  dense?: boolean;
+  caption?: string;
+}
+
+export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, loading, dense, caption }: DataTableProps<T>) {
+  if (loading) {
+    return (
+      <div className="flex flex-col gap-2 p-2" aria-busy>
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="skeleton h-9" />
+        ))}
+      </div>
+    );
+  }
+  if (!rows.length) return <>{empty ?? <EmptyState title="Nothing here yet" />}</>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-sm">
+        {caption && <caption className="sr-only">{caption}</caption>}
+        <thead>
+          <tr className="text-left text-xs uppercase tracking-wider text-ink-3">
+            {columns.map((c) => (
+              <th key={c.key} scope="col" style={{ width: c.width }} className={cn("border-b border-line px-3 py-2 font-semibold", c.align === "right" && "text-right")}>
+                {c.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={rowKey(row)}
+              onClick={onRowClick ? () => onRowClick(row) : undefined}
+              tabIndex={onRowClick ? 0 : undefined}
+              onKeyDown={onRowClick ? (e) => { if (e.key === "Enter") onRowClick(row); } : undefined}
+              className={cn("border-b border-line last:border-b-0", onRowClick && "cursor-pointer hover:bg-surface-2 focus:bg-surface-2 focus:outline-none")}
+            >
+              {columns.map((c) => (
+                <td key={c.key} className={cn("px-3 align-middle", dense ? "py-1.5" : "py-2.5", c.align === "right" && "text-right", c.mono && "num")}>
+                  {c.render(row)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
