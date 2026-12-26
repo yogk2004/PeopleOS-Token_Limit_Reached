@@ -1,0 +1,27 @@
+rule: exit.summary_template
+version: "1.0.0"
+owner: hr_head
+source: "Deterministic fallback for the approver summary when the model is unsure or unavailable."
+needs_legal_confirmation: false
+description: Three plain sentences for the approvers, built from the computed facts only.
+inputs:
+  notice_days: integer
+  shortfall_days: integer
+  early_release_requested: boolean
+  el_balance_days: number
+  tenure_years: number
+  on_probation: boolean
+  reason_category: string?
+steps:
+  - set: 'release_text = ("The employee asks to leave " + str(shortfall_days) + " days before the notice ends; the shortfall would be recovered.") if early_release_requested else "The full notice period would be served."'
+  - set: 'probation_text = " The employee is on probation." if on_probation else ""'
+  - set: 'reason_text = (" Stated reason: " + str(reason_category) + ".") if reason_category != None else ""'
+  - set: 'summary = "Resignation after " + str(tenure_years) + " years of service with a " + str(notice_days) + "-day notice period." + probation_text + " " + release_text + " Earned-leave balance is " + str(el_balance_days) + " days." + reason_text'
+outputs: [summary]
+tests:
+  - name: full notice, with reason
+    inputs: { notice_days: 60, shortfall_days: 0, early_release_requested: false, el_balance_days: 12.5, tenure_years: 4.2, on_probation: false, reason_category: better_offer }
+    expect: { summary: "Resignation after 4.2 years of service with a 60-day notice period. The full notice period would be served. Earned-leave balance is 12.5 days. Stated reason: better_offer." }
+  - name: early release on probation
+    inputs: { notice_days: 15, shortfall_days: 5, early_release_requested: true, el_balance_days: 0, tenure_years: 0.3, on_probation: true }
+    expect: { summary: "Resignation after 0.3 years of service with a 15-day notice period. The employee is on probation. The employee asks to leave 5 days before the notice ends; the shortfall would be recovered. Earned-leave balance is 0.0 days." }

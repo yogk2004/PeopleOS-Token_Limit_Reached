@@ -1,0 +1,22 @@
+rule: exit.interview_fallback
+version: "1.0.0"
+owner: hr_head
+source: "Deterministic fallback when the exit-interview summariser is unsure or unavailable."
+needs_legal_confirmation: false
+description: Marks the interview for a human read instead of guessing a sentiment.
+inputs:
+  answer_length: integer
+steps:
+  - set: sentiment = "unknown"
+  - set: themes = []
+  - set: would_recommend = None
+  - set: follow_up = answer_length > 0
+  - set: note = "Model unavailable or unsure; HR reads the answers directly." if answer_length > 0 else "No answers were given."
+outputs: [sentiment, themes, would_recommend, follow_up, note]
+tests:
+  - name: answers present
+    inputs: { answer_length: 300 }
+    expect: { sentiment: unknown, follow_up: true }
+  - name: nothing to read
+    inputs: { answer_length: 0 }
+    expect: { follow_up: false }
