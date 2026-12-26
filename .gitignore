@@ -1,0 +1,59 @@
+# ---- Secrets and private material (never commit) ----
+.env
+.env.*
+!.env.example
+private/
+.keys/
+*.pem
+*.key
+keyring/
+
+# ---- Python ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+htmlcov/
+build/
+dist/
+
+# ---- Node / web ----
+node_modules/
+web/dist/
+web/.vite/
+playwright-report/
+test-results/
+blob-report/
+
+# ---- Models, caches and large binaries ----
+models/
+*.gguf
+*.onnx
+*.safetensors
+*.bin
+.fastembed_cache/
+.cache/
+local_cache/
+
+# ---- Local databases and data dumps ----
+*.sqlite
+*.sqlite3
+*.db
+pgdata/
+*.dump
+
+# ---- OS / editor noise ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+logs/
+tmp/
