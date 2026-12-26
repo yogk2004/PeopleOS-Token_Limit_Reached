@@ -250,7 +250,7 @@ class Engine:
                 subject.update({k: _iso(v) for k, v in dict(row).items()})
         elif subject_type == "candidate":
             row = conn.execute(
-                "select candidate_id, name_token, req_id, stage from candidate where candidate_id = %s",
+                "select cand_id, name_token, req_id, stage from candidate where cand_id = %s",
                 (subject_id,),
             ).fetchone()
             if row:

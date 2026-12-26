@@ -373,6 +373,22 @@ class PolicyDecisionPoint:
             return True
         return bool(req.subject_emp_id) and req.subject_emp_id == p.emp_id
 
+    def _hiring_manager_of(
+        self, conn: psycopg.Connection[Any], p: Principal, resource_id: str
+    ) -> bool:
+        """The hiring manager named on a requisition sees its applications (by requisition id or
+        by candidate id), as the row-level policy on `candidate` already allows."""
+        if not p.emp_id or not resource_id:
+            return False
+        row = conn.execute(
+            """select 1 from requisition r
+                where r.hiring_manager_emp_id = %s
+                  and (r.req_id = %s
+                       or exists (select 1 from candidate c where c.cand_id = %s and c.req_id = r.req_id))""",
+            (p.emp_id, resource_id, resource_id),
+        ).fetchone()
+        return row is not None
+
     def _manages(self, conn: psycopg.Connection[Any], p: Principal, emp_id: str) -> bool:
         if not p.emp_id or not emp_id:
             return False
@@ -410,6 +426,18 @@ class PolicyDecisionPoint:
                     )
                 return self._with_bulk_flag(
                     conn, req, PolicyDecision("ALLOW", "role.candidates", "recruiter scope")
+                )
+            if self._hiring_manager_of(conn, p, req.resource_id):
+                if p3_fields:
+                    return PolicyDecision(
+                        "DENY", "candidate.p3", "protected attributes and salary are hidden"
+                    )
+                return self._with_bulk_flag(
+                    conn,
+                    req,
+                    PolicyDecision(
+                        "ALLOW", "role.hiring_manager", "hiring manager of this requisition"
+                    ),
                 )
             return PolicyDecision("DENY", "role.scope", "no candidate scope")
         if req.resource_type == "audit":

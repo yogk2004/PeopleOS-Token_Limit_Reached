@@ -468,17 +468,14 @@ def seed_database(
             cdiv = root / "candidate_diversity.csv"
             if cdiv.exists():
                 with cdiv.open(encoding="utf-8", newline="") as fh:
-                    rows = [
-                        (
-                            "cand:" + r["cand_id"],
-                            json.dumps({"gender": r["gender"], "age_band": r["age_band"]}),
-                        )
+                    cand_groups = {
+                        "cand:" + r["cand_id"]: {"gender": r["gender"], "age_band": r["age_band"]}
                         for r in csv.DictReader(fh)
-                    ]
+                    }
                 # candidates are not persons; store under a prefixed key in org_config for the report
                 conn.execute(
                     "insert into org_config(key, value) values ('candidate_diversity', %s::jsonb) on conflict (key) do update set value = excluded.value, updated_at = now()",
-                    (json.dumps(dict(rows)),),
+                    (json.dumps(cand_groups),),
                 )
 
         # ---- org config snapshot (hierarchy as the UI and rules see it) ----
