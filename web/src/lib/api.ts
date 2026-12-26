@@ -289,3 +289,88 @@ export interface Governance {
 export const STATUS_TONE: Record<string, "neutral" | "primary" | "accent" | "ok" | "warn" | "danger" | "info"> = {
   candidate: "neutral", offered: "info", preboarding: "accent", active: "ok", on_notice: "warn", exited: "neutral", archived: "neutral",
 };
+
+// ---- measurement dashboard ------------------------------------------------------------------
+export interface Stats { n: number; median: number; mean: number; p95: number; max: number; total: number }
+export interface FamilyMetrics {
+  runs: number;
+  by_state?: Record<string, number>;
+  completed?: number;
+  cost_inr?: Stats;
+  list_cost_inr_total?: number;
+  cost_by_tier?: Record<string, number>;
+  cost_by_hardware_profile?: Record<string, number>;
+  models?: Array<{ provider?: string; model: string; calls: number; cost_inr: number }>;
+  model_calls?: number;
+  model_payloads_logged?: number;
+  model_calls_failed?: number;
+  model_retries?: number;
+  tokens?: { in: number; out: number };
+  automation?: { no_back_office_touch: number | null; no_human_touch: number | null; completed: number };
+  escalation?: { runs_with_exception_or_outage: number; rate: number | null; runs_with_reserved_decision: number; reserved_rate: number | null; steps_retried: number };
+  cycle_time?: { machine_seconds: Stats; simulated_seconds: Stats };
+  semantic_cache_hits?: number;
+}
+export interface ProjectionLine { family: string; monthly_volume: number; measured_mean_inr: number; list_mean_inr: number; measured_monthly_inr: number; list_monthly_inr: number; runs_measured: number }
+export interface Projection {
+  members: number;
+  lines: ProjectionLine[];
+  fixed_inr_per_month: Record<string, number>;
+  variable_measured_inr_per_month: number;
+  variable_list_price_inr_per_month: number;
+  total_measured_inr_per_month: number;
+  total_list_price_inr_per_month: number;
+  note: string;
+}
+export interface Modelled {
+  reference_model: string | null;
+  inr_per_model_call?: number;
+  per_run_inr?: Record<string, number>;
+  assumptions?: { tokens_per_model_call: { in: number; out: number }; model_calls_per_run: Record<string, number>; fx_inr_per_usd: number };
+  note?: string;
+}
+export interface BenchmarkSummary {
+  tag: string;
+  scripted: boolean | null;
+  fault_rate: number | null;
+  hardware_profile: string | null;
+  sizes: Record<string, number> | null;
+  faults_injected: Record<string, number> | null;
+  families: Record<string, FamilyMetrics>;
+  projection: Projection | null;
+  modelled: Modelled | null;
+  started_at: string | null;
+}
+export interface DashboardSummary {
+  window_days: number;
+  families: Record<string, FamilyMetrics>;
+  cost: {
+    total_inr: number; list_total_inr: number; credits_used_usd: number; llm_calls: number; embedding_calls: number; tokens_in: number; tokens_out: number;
+    by_tier: Array<{ tier: string; calls: number; cost_inr: number; list_cost_inr: number }>;
+    by_model: Array<{ provider: string; model: string; hosting_region: string; calls: number; cost_inr: number; avg_latency_ms: number }>;
+    by_hardware_profile: Array<{ hardware_profile: string; calls: number; cost_inr: number }>;
+    daily: Array<{ day: string; runs: number; completed: number; cost_inr: number }>;
+  };
+  governance: {
+    reserved_tasks_open: number; reserved_decided: number; approvals_with_step_up: number; approvals_total: number; pdp_decisions: number; pdp_denies: number; agent_denies: number;
+    security_events: number; security_events_unhandled: number; bulk_read_alerts: number;
+    kill_switch: { read_ok: boolean; paused: Array<{ scope: string; target: string; reason: string }> };
+    reserved_registry_version: number; auto_approvals: number;
+  };
+  compliance: {
+    reveals_logged: number; reads_logged: number; consents: number; dsar_requests: { n: number; open: number }; complaints_routed: number; model_payloads_logged: number;
+    encryption_key: { key_id?: string; created_at?: string }; retention_last_job: { entity?: string; action?: string; ran_at?: string; rows_affected?: number };
+  };
+  safe_failure: { runs_failed: number; runs_paused: number; steps_retried: number; outage_tasks: number; exception_tasks: number; budget_tasks: number; model_calls_failed: number; model_retries: number };
+  benchmark_latest: BenchmarkSummary | null;
+  projection: Projection;
+  modelled: Modelled;
+  projection_inputs: Record<string, unknown>;
+  hardware_profile: string;
+  measured: boolean;
+}
+export interface BenchmarkRow {
+  tag: string; started_at: string; ended_at: string | null; hardware_profile: string | null; scripted: boolean | null; fault_rate: number | null;
+  sizes: Record<string, number> | null; git_sha: string | null; projection: Projection | null; faults_injected: Record<string, number> | null;
+}
+export const FAMILY_LABEL: Record<string, string> = { onboarding: "Onboarding", exit: "Exit", leave: "Leave", helpdesk: "Helpdesk" };

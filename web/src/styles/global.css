@@ -25,3 +25,24 @@
   .skeleton { background: linear-gradient(90deg, var(--color-surface-2) 25%, var(--color-line) 50%, var(--color-surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; border-radius: var(--radius-sm); }
   @keyframes shimmer { to { background-position: -200% 0; } }
 }
+
+/* Chart colour roles (see docs/MEASUREMENT.md): one hue for magnitude, grey for context,
+   status colours only next to an icon and a label. Dark mode picks its own steps. */
+:root {
+  --viz-1: var(--color-lagoon-500);
+  --viz-1-strong: var(--color-lagoon-700);
+  --viz-1-soft: var(--color-lagoon-200);
+  --viz-track: var(--color-lagoon-100);
+  --viz-muted: var(--color-sand-300);
+  --viz-muted-strong: var(--color-sand-500);
+  --viz-grid: var(--color-line);
+  --viz-axis: var(--color-line-strong);
+}
+html[data-theme="dark"] {
+  --viz-1: var(--color-lagoon-400);
+  --viz-1-strong: var(--color-lagoon-300);
+  --viz-1-soft: var(--color-lagoon-800);
+  --viz-track: oklch(26% 0.04 204);
+  --viz-muted: var(--color-sand-600);
+  --viz-muted-strong: var(--color-sand-400);
+}
