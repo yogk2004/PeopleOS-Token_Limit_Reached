@@ -1,0 +1,24 @@
+rule: onboarding.welcome_template
+version: "1.0.0"
+owner: hr_ops
+source: "Company Onboarding Policy 2026.1 annex B (welcome note template). Used when the model is unavailable or unsure; identical facts, fixed wording."
+needs_legal_confirmation: false
+description: Deterministic welcome note built from the same facts the model gets. No model involved.
+inputs:
+  role: string
+  team: string
+  start_date: string
+  buddy: string?
+  city: string?
+steps:
+  - set: buddy_line = (" Your buddy for the first weeks is " + buddy + ".") if buddy != None and buddy != "" else ""
+  - set: city_line = (" The " + city + " office") if city != None and city != "" else " The office"
+  - set: note = "Welcome to the " + team + " team as " + role + ". We start on " + start_date + "." + buddy_line + city_line + " opens at 9:30; your laptop, email and access card will be ready at the front desk, and your manager will walk you through the day-1 plan."
+outputs: [note]
+tests:
+  - name: with a buddy and a city
+    inputs: { role: SDE2, team: Booking Engine, start_date: "2027-01-18", buddy: EMP_ab12cd, city: Gurugram }
+    expect: { note: "Welcome to the Booking Engine team as SDE2. We start on 2027-01-18. Your buddy for the first weeks is EMP_ab12cd. The Gurugram office opens at 9:30; your laptop, email and access card will be ready at the front desk, and your manager will walk you through the day-1 plan." }
+  - name: without a buddy
+    inputs: { role: Analyst, team: FP&A, start_date: "2027-02-01" }
+    expect: { note: "Welcome to the FP&A team as Analyst. We start on 2027-02-01. The office opens at 9:30; your laptop, email and access card will be ready at the front desk, and your manager will walk you through the day-1 plan." }

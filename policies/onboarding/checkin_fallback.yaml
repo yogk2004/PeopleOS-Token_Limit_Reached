@@ -1,0 +1,18 @@
+rule: onboarding.checkin_fallback
+version: "1.0.0"
+owner: hr_ops
+source: "Company Onboarding Policy 2026.1 clause 7 (day-30 check-in). When no model summary is available, HR reads the reply itself."
+needs_legal_confirmation: false
+description: Fallback for the day-30 check-in summary; always asks HR to follow up so nothing is silently dropped.
+inputs:
+  reply_length: integer
+steps:
+  - set: sentiment = "unknown"
+  - set: themes = []
+  - set: follow_up = True
+  - set: note = "No model summary available; HR to read the reply (" + str(reply_length) + " characters)."
+outputs: [sentiment, themes, follow_up, note]
+tests:
+  - name: always escalates to a human read
+    inputs: { reply_length: 240 }
+    expect: { sentiment: unknown, follow_up: true }

@@ -1,0 +1,50 @@
+rule: statutory.pf
+version: "1.0.0"
+owner: finance_controller
+source: "Employees' Provident Funds and Miscellaneous Provisions Act, 1952 and EPF Scheme 1952 para 26/29: mandatory coverage up to the wage ceiling (INR 15,000 per month), 12% employee and 12% employer (8.33% to EPS capped at the ceiling, balance to EPF); UAN required for contributions. Rates and ceiling are config with effective dates."
+needs_legal_confirmation: true
+description: PF applicability, monthly contribution split and the exit-month handling (transfer via UAN or withdrawal guidance). Setup only; payroll sign-off stays a reserved decision.
+inputs:
+  pf_wage_monthly_inr: number
+  has_uan: boolean
+  employment_type: string
+  mode: string
+  months_of_membership: integer?
+steps:
+  - set: ceiling = 15000
+  - set: mandatory = pf_wage_monthly_inr <= ceiling
+  - set: covered = mandatory or employment_type in ["permanent", "fixed_term"]
+  - set: wage_for_eps = min(pf_wage_monthly_inr, ceiling)
+  - set: employee_share_inr = round_inr(pf_wage_monthly_inr * 0.12) if covered else 0
+  - set: eps_inr = round_inr(wage_for_eps * 0.0833) if covered else 0
+  - set: employer_epf_inr = round_inr(pf_wage_monthly_inr * 0.12) - eps_inr if covered else 0
+  - set: uan_missing = covered and not has_uan
+  - set: months = months_of_membership if months_of_membership != None else 0
+  - set: exit_guidance = ("transfer_via_uan" if months >= 1 else "none") if mode == "exit" else "n/a"
+  - set: withdrawal_tax_note = mode == "exit" and months < 60
+outputs: [covered, mandatory, employee_share_inr, employer_epf_inr, eps_inr, uan_missing, exit_guidance, withdrawal_tax_note]
+flags:
+  - when: uan_missing
+    kind: exception
+    text: "No UAN on record: contributions cannot be remitted. HR must collect or generate the UAN before the first payroll."
+  - when: withdrawal_tax_note
+    kind: info
+    text: "Under five years of membership: withdrawal is taxable (Income-tax Act s.192A); transfer to the new employer via UAN preserves continuity. Guidance only; confirm with counsel."
+  - when: covered and not mandatory
+    kind: info
+    text: "Wage above the ceiling: coverage continues by establishment practice (voluntary above-ceiling membership). Confirm the company election with counsel."
+tests:
+  - name: below the ceiling is mandatory with the EPS split
+    inputs: { pf_wage_monthly_inr: 12000, has_uan: true, employment_type: permanent, mode: setup }
+    expect: { covered: true, mandatory: true, employee_share_inr: 1440, eps_inr: 1000, employer_epf_inr: 440, uan_missing: false }
+  - name: above the ceiling caps EPS at the ceiling
+    inputs: { pf_wage_monthly_inr: 40000, has_uan: true, employment_type: permanent, mode: setup }
+    expect: { covered: true, mandatory: false, eps_inr: 1250, employee_share_inr: 4800, employer_epf_inr: 3550 }
+    expect_flags: [info]
+  - name: missing UAN is an exception
+    inputs: { pf_wage_monthly_inr: 20000, has_uan: false, employment_type: permanent, mode: setup }
+    expect: { uan_missing: true }
+    expect_flags: [exception, info]
+  - name: exit after two years suggests transfer and notes the tax rule
+    inputs: { pf_wage_monthly_inr: 20000, has_uan: true, employment_type: permanent, mode: exit, months_of_membership: 24 }
+    expect: { exit_guidance: transfer_via_uan, withdrawal_tax_note: true }

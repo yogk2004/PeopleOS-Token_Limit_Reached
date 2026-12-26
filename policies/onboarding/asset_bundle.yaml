@@ -1,0 +1,46 @@
+rule: onboarding.asset_bundle
+version: "1.0.0"
+owner: it_head
+source: "Company IT Asset Policy 2026.1 clause 2 (standard bundles by band; engineering and product get the pro bundle from B1). Anything outside the bundle is a policy exception owned by the Head of IT."
+needs_legal_confirmation: false
+description: Grade and role decide the asset and access bundle. A requested item outside the bundle is an exception for a named approver; no model is involved.
+inputs:
+  band_key: string
+  job_family: string
+  requested_extras: list?
+steps:
+  - set: 'band_bundle = {"B1": "standard", "B2": "standard", "B3": "pro", "B4": "pro", "B5": "executive"}[band_key]'
+  - set: family_pro = job_family in ["engineering", "product"] and band_key in ["B1", "B2"]
+  - set: bundle = "pro" if family_pro else band_bundle
+  - set: 'laptop = {"standard": "ThinkPad E14 (standard)", "pro": "ThinkPad T14 (pro)", "executive": "MacBook Pro 14 (executive)"}[bundle]'
+  - set: monitor = bundle != "standard"
+  - set: phone = bundle == "executive"
+  - set: access_card = True
+  - set: extras = requested_extras if requested_extras != None else []
+  - set: wants_monitor = "monitor" in extras
+  - set: wants_phone = "phone" in extras
+  - set: other_count = len(extras) - (1 if wants_monitor else 0) - (1 if wants_phone else 0)
+  - set: monitor_exception = wants_monitor and not monitor
+  - set: phone_exception = wants_phone and not phone
+  - set: exception_items = (["monitor"] if monitor_exception else []) + (["phone"] if phone_exception else []) + (["other"] if other_count > 0 else [])
+  - set: exception = len(exception_items) > 0
+outputs: [bundle, laptop, monitor, phone, access_card, exception, exception_items]
+flags:
+  - when: exception
+    kind: reserved_decision
+    text: "A non-standard asset request is a policy exception (asset.nonstandard): the Head of IT decides, never an agent."
+tests:
+  - name: B1 engineer gets the pro bundle
+    inputs: { band_key: B1, job_family: engineering }
+    expect: { bundle: pro, monitor: true, phone: false, exception: false }
+    expect_no_flags: true
+  - name: B1 sales gets standard
+    inputs: { band_key: B1, job_family: sales }
+    expect: { bundle: standard, monitor: false, exception: false }
+  - name: a phone for a B2 is an exception
+    inputs: { band_key: B2, job_family: sales, requested_extras: [phone] }
+    expect: { bundle: standard, exception: true, exception_items: [phone] }
+    expect_flags: [reserved_decision]
+  - name: executives get phones without an exception
+    inputs: { band_key: B5, job_family: corporate, requested_extras: [phone] }
+    expect: { bundle: executive, exception: false }

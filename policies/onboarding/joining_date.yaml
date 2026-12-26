@@ -1,0 +1,45 @@
+rule: onboarding.joining_date
+version: "1.0.0"
+owner: hr_head
+source: "Company Onboarding Policy 2026.1 clause 3 (joining date set against the candidate's notice with the current employer; weekends and holidays from the company calendar)."
+needs_legal_confirmation: false
+description: Is the proposed joining date feasible against the candidate's notice period with their current employer? Date arithmetic in code, never by a model.
+inputs:
+  offer_date: date
+  candidate_notice_days: integer
+  proposed_join_date: date
+  buffer_days: integer?
+steps:
+  - set: buffer = buffer_days if buffer_days != None else 2
+  - set: earliest_raw = add_days(offer_date, candidate_notice_days + buffer)
+  - set: earliest_join_date = next_working_day(earliest_raw)
+  - set: proposed_is_working_day = is_working_day(proposed_join_date)
+  - set: proposed_join_working = proposed_join_date if proposed_is_working_day else next_working_day(proposed_join_date)
+  - set: shortfall_days = max(0, days_between(proposed_join_working, earliest_join_date))
+  - set: feasible = shortfall_days == 0
+  - set: suggested_join_date = proposed_join_working if feasible else earliest_join_date
+  - set: lead_days = days_between(offer_date, suggested_join_date)
+outputs: [feasible, earliest_join_date, suggested_join_date, shortfall_days, proposed_is_working_day, lead_days]
+flags:
+  - when: not feasible
+    kind: exception
+    text: "Proposed joining date falls inside the candidate's notice with the current employer; HR must agree a new date or a buyout with the candidate."
+  - when: not proposed_is_working_day
+    kind: info
+    text: "Proposed joining date is not a working day; moved to the next working day."
+tests:
+  - name: sixty days notice from a January offer lands in March
+    inputs: { offer_date: 2026-01-05, candidate_notice_days: 60, proposed_join_date: 2026-03-09 }
+    expect: { feasible: true, earliest_join_date: "2026-03-09", suggested_join_date: "2026-03-09", shortfall_days: 0 }
+    expect_no_flags: true
+  - name: too early is infeasible and suggests the earliest working day
+    inputs: { offer_date: 2026-01-05, candidate_notice_days: 60, proposed_join_date: 2026-02-16 }
+    expect: { feasible: false, earliest_join_date: "2026-03-09", suggested_join_date: "2026-03-09", shortfall_days: 21 }
+    expect_flags: [exception]
+  - name: a Saturday moves to Monday
+    inputs: { offer_date: 2026-01-05, candidate_notice_days: 0, proposed_join_date: 2026-01-10 }
+    expect: { feasible: true, suggested_join_date: "2026-01-12", proposed_is_working_day: false }
+    expect_flags: [info]
+  - name: Holi on 4 March 2026 is skipped
+    inputs: { offer_date: 2026-01-01, candidate_notice_days: 60, proposed_join_date: 2026-03-04, buffer_days: 0 }
+    expect: { feasible: true, suggested_join_date: "2026-03-05" }
