@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     gemini_api_key_2: str = ""
     custom_llm_base_url: str = ""
     custom_llm_api_key: str = ""
+    models_rules_only: bool = False  # MODELS_RULES_ONLY=true: no model is ever called
 
     # ---- channels ----
     slack_bot_token: str = ""

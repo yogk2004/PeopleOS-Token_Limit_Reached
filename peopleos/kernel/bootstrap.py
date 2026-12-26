@@ -14,6 +14,8 @@ from peopleos.kernel.connectors.base import ConnectorRegistry, HttpConnector
 from peopleos.kernel.controls import KillSwitch
 from peopleos.kernel.db import Database, DbContext, get_db
 from peopleos.kernel.engine.executor import AgentRunner, Engine
+from peopleos.kernel.models.agent_runner import GatewayAgentRunner
+from peopleos.kernel.models.gateway import ModelGateway, build_gateway
 from peopleos.kernel.pdp.governance import Governance
 from peopleos.kernel.pdp.pdp import PolicyDecisionPoint
 from peopleos.kernel.pdp.registry import ReservedRegistry
@@ -39,6 +41,7 @@ class Kernel:
     tasks: HumanTaskService
     connectors: ConnectorRegistry
     engine: Engine
+    gateway: ModelGateway | None = None
 
 
 def build_rules(
@@ -76,6 +79,8 @@ def build_kernel(
     http_client: httpx.Client | None = None,
     worker_id: str = "worker-1",
     load_registry_from_db: bool = True,
+    gateway: ModelGateway | None = None,
+    model_client: httpx.Client | None = None,
 ) -> Kernel:
     settings = settings or get_settings()
     db = db or get_db()
@@ -94,6 +99,9 @@ def build_kernel(
     rules, calendar = build_rules(company, registry)
     tasks = HumanTaskService(company)
     connectors = build_connectors(registry, settings, client=http_client)
+    if agent_runner is None:
+        gateway = gateway or build_gateway(settings, governance, client=model_client)
+        agent_runner = GatewayAgentRunner(gateway)
     engine = Engine(
         db,
         registry,
@@ -120,6 +128,7 @@ def build_kernel(
         tasks,
         connectors,
         engine,
+        gateway,
     )
 
 
@@ -146,4 +155,8 @@ def kernel_summary(k: Kernel) -> dict[str, Any]:
         "rules": sorted(k.rules.rules),
         "reserved_version": k.reserved.version,
         "connectors": k.connectors.names(),
+        "hardware_profile": k.gateway.profile_key if k.gateway else None,
+        "models": {t: [m.key for m in k.gateway.chain(t)] for t in k.gateway.config.tiers}
+        if k.gateway
+        else {},
     }
