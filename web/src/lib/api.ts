@@ -413,3 +413,42 @@ export interface HelpReply {
 export const VERSION_TONE: Record<PolicyVersion["status"], "neutral" | "primary" | "accent" | "ok" | "warn" | "danger" | "info"> = {
   proposed: "warn", tested: "info", approved: "primary", active: "ok", retired: "neutral", rejected: "danger",
 };
+
+// ---- hiring pack -----------------------------------------------------------------------------
+export interface HiringCriterion { key: string; label: string; weight: number; type: string; [k: string]: unknown }
+export interface Requisition {
+  req_id: string; title: string; level_key: string | null; status: string; criteria: HiringCriterion[];
+  hiring_manager: { emp_id: string | null; name: string }; recruiter: { emp_id: string | null; name: string };
+  counts: { applicants: number; ranked: number; shortlisted: number; rejected: number; awaiting: number };
+}
+export interface RankedCriterion {
+  key: string; label: string; weight: number; points: number; reason?: string; evidence_span: string;
+  matched_required?: string[]; missing_required?: string[]; matched_nice?: string[];
+}
+export interface RankingOverride { rank: number; reason: string; by: string; at: string; previous_rank: number | null; computed_rank: number | null }
+export interface Ranking {
+  cand_token: string; rank: number; computed_rank?: number; score: number; criteria: RankedCriterion[];
+  features_used: string[]; excluded: string[]; method: string; needs_human_review: boolean;
+  decision: "shortlist" | "hold" | "below_bar" | string; shortlist_rule: string; extracted_by_model: boolean; ranked_at: string;
+  override?: RankingOverride | null; rejection?: { approved_by: string; task_id: string; at: string; recruiter_reason?: string } | null;
+}
+export interface BoardCandidate {
+  cand_id: string; token: string; stage: string; features: Record<string, unknown>; ranking: Ranking | null; applied_at: string | null;
+  open_task: { task_id: string; kind: string; title: string | null; assignee: string; reserved: boolean } | null;
+  run: { run_id: string; state: string; workflow_id: string } | null;
+}
+export interface HiringBoard {
+  requisition: { req_id: string; title: string; criteria: HiringCriterion[]; status: string };
+  candidates: BoardCandidate[]; blind: boolean; viewer: { recruiter: boolean; staff: boolean };
+}
+export interface CandidateDetail extends BoardCandidate {
+  requisition: { req_id: string; title: string; criteria: HiringCriterion[] };
+  tasks: Array<{ task_id: string; kind: string; status: string; decision_id: string | null; title: string | null; created_at: string; decided_at: string | null }>;
+  audit: Array<{ seq: number; ts: string; actor_type: string; actor_id: string; action: string; decision: string; output_summary: Record<string, unknown> }>;
+}
+export interface AdverseRow { group: string; selected: number; total: number; rate: number; impact_ratio: number | null; status: "ok" | "below_four_fifths" | "too_few_to_judge" | string }
+export interface AdverseReport {
+  req_id: string; basis: string; candidates: number; with_demographics: number;
+  dimensions: Record<string, { threshold: number; rows: AdverseRow[]; flagged_groups: string[]; verdict: string; note: string }>;
+  never_model_input: boolean; note: string;
+}

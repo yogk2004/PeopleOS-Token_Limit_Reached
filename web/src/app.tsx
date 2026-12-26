@@ -7,6 +7,7 @@ import { ThemeProvider } from "./lib/theme";
 import { ChatPage } from "./pages/Chat";
 import { DesignSystemPage } from "./pages/DesignSystem";
 import { ExitPage } from "./pages/Exit";
+import { HiringPage } from "./pages/Hiring";
 import { InboxPage } from "./pages/Inbox";
 import { LeavePage } from "./pages/Leave";
 import { LoginPage } from "./pages/Login";
@@ -51,6 +52,7 @@ export function App() {
           <Route path="access" element={<AccessPage />} />
           <Route path="dashboard" element={<DashboardPage />} />
           <Route path="policies" element={<PoliciesPage />} />
+          <Route path="hiring" element={<HiringPage />} />
           <Route path="runs/:runId" element={<RunDetailPage />} />
                 <Route path="design-system" element={<DesignSystemPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

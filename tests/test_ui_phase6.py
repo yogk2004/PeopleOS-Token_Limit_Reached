@@ -96,3 +96,45 @@ def test_policy_editor_checks_a_draft_and_shows_the_keyword_panel(page: Page, we
     page.get_by_text("Sources").wait_for(timeout=90_000)
     assert page.get_by_text("POLICY_AUTHORING#").first.is_visible()
     assert page.get_by_role("button", name="Activate").count() == 0
+
+
+def test_hiring_board_ranks_blind_with_reasons_and_logged_override(
+    page: Page, web_url: str
+) -> None:
+    """The recruiter imports applications, the worker ranks them in code, the board shows tokens
+    and reasons (never names), an override needs a reason, and the adverse-impact card is code-only."""
+    _login(page, web_url, "tara.bose@tbo.example")
+    page.get_by_role("link", name="Hiring").click()
+    page.get_by_role("heading", name="Hiring", exact=True).wait_for()
+    page.get_by_role("button", name="SDE2, Booking Engine", exact=False).click()
+    page.get_by_text("REQ-2026-001", exact=False).first.wait_for()
+    rank_button = page.get_by_role("button", name=re.compile(r"^Rank new applications"))
+    if rank_button.is_enabled():
+        rank_button.click()
+        page.get_by_text("sent for ranking", exact=False).wait_for()
+    # the worker scores in code; the first rank appears with its decision badge
+    page.get_by_text("#1", exact=True).first.wait_for(timeout=120_000)
+    page.get_by_text("quarantined", exact=False).first.wait_for(timeout=60_000)
+    assert page.get_by_text(re.compile(r"@mail\.example")).count() == 0, (
+        "no e-mail on a blind board"
+    )
+    assert page.get_by_text(re.compile(r"CND_[0-9A-F]{6}")).first.is_visible()
+    _settled_shot(page, "11_hiring_ranking")
+
+    page.get_by_text("#1", exact=True).first.click()
+    page.get_by_role("heading", name="Why this rank").wait_for()
+    assert page.get_by_text("Excluded before scoring:", exact=False).is_visible()
+    assert page.get_by_text("chars", exact=False).first.is_visible(), (
+        "an evidence span per criterion"
+    )
+    page.get_by_label("New rank").fill("2")
+    override = page.get_by_role("button", name="Override rank")
+    assert override.is_disabled(), "a reason is mandatory"
+    page.get_by_label("Reason").fill("Take-home exercise was weaker than the resume suggests.")
+    override.click()
+    page.get_by_text("Rank overridden", exact=False).wait_for()
+    page.get_by_text("Recruiter override", exact=False).first.wait_for()
+    _settled_shot(page, "11b_hiring_explanation")
+    page.keyboard.press("Escape")
+    page.get_by_text("Adverse impact (four-fifths test)", exact=False).wait_for()
+    assert page.get_by_text("never a model input", exact=False).first.is_visible()

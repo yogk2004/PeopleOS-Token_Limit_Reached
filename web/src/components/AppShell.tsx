@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Activity, BookOpen, CalendarDays, DoorOpen, Inbox, LayoutDashboard, LogOut, MessageSquare, Moon, Palette, ScrollText, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
+import { Activity, BookOpen, Briefcase, CalendarDays, DoorOpen, Inbox, LayoutDashboard, LogOut, MessageSquare, Moon, Palette, ScrollText, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useAuth } from "../lib/auth";
@@ -18,6 +18,7 @@ const NAV: NavItem[] = [
   { to: "/runs", label: "Runs", icon: <Activity size={18} /> },
   { to: "/dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} />, roles: ["hr_head", "hr_ops", "compliance", "it_owner", "finance_owner"] },
   { to: "/policies", label: "Policies", icon: <ScrollText size={18} />, roles: ["compliance", "hr_head", "hr_ops", "finance_owner", "it_owner"] },
+  { to: "/hiring", label: "Hiring", icon: <Briefcase size={18} />, roles: ["recruiter", "hr_ops", "hr_head", "compliance"] },
   { to: "/people", label: "People", icon: <Users size={18} /> },
   { to: "/access", label: "Access & visibility", icon: <ShieldCheck size={18} /> },
   { to: "/design-system", label: "Design system", icon: <Palette size={18} /> },
