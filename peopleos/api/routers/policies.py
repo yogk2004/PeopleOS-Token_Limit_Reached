@@ -36,12 +36,14 @@ READER_ROLES = ("hr_ops", "hr_head", "compliance", "finance_owner", "it_owner")
 AUTHORING_DOC = REPO_ROOT / "docs" / "POLICY_AUTHORING.md"
 HELP_SOURCES = ("POLICY_AUTHORING",)
 HELP_SYSTEM = (
-    "You are the PeopleOS policy-authoring helper. Explain how to write a rule using only the "
-    "sections provided and the rule schema they describe. Be brief and concrete. Cite the ids of the "
-    "sections you used in `citations`. When asked to draft, put a YAML snippet that follows the "
-    "schema in `suggested_yaml`; it is a draft for a person to paste and check, nothing more. You "
-    "never see employee data and you cannot save, propose, approve or activate a rule. If the "
-    "sections do not cover the question, say so instead of guessing."
+    "You are the PeopleOS policy-authoring helper. The user asks how to write or change a rule. "
+    "Answer the `question` using ONLY the `passages` (sections of the authoring guide) and the rule "
+    "schema they describe; `draft_excerpt` is the rule the user is editing. Be brief and concrete. "
+    "Put the ids of the passages you used in `citations`. When asked to draft, put a YAML snippet "
+    "that follows the schema in `suggested_yaml`; it is a draft for a person to paste and check, "
+    "nothing more. You never see employee data and cannot save, propose, approve or activate a rule. "
+    "If the passages do not cover the question, say so instead of guessing.\n"
+    'Reply with JSON: {"answer": string, "citations": [string], "suggested_yaml": string}.'
 )
 HELP_SCHEMA = {
     "type": "object",
@@ -262,14 +264,25 @@ def help_chat(
                 max_tokens=700,
             )
             parsed = call.parsed or {}
-            answer = str(parsed.get("answer") or call.text or "")
-            citations = [str(c) for c in (parsed.get("citations") or [])]
-            suggested = str(parsed.get("suggested_yaml") or "")
             model = call.model_key
             cost = call.cost_inr
+            answer = str(parsed.get("answer") or "").strip()
+            citations = [
+                str(c)
+                for c in (parsed.get("citations") or [])
+                if str(c) in {x["id"] for x in passages}
+            ]
+            suggested = str(parsed.get("suggested_yaml") or "")
+            if not answer:
+                # a small model sometimes echoes the input instead of answering: say so and
+                # let the matching sections carry the explanation
+                note = f"{model} did not answer in the expected shape; the matching sections are shown instead"
+                answer = _sections_answer(passages)
+            if not citations:
+                citations = [x["id"] for x in passages[:2]]
         except (ModelUnavailable, ConfigError) as exc:
             note = f"no model answered ({str(exc)[:120]}); the matching sections are shown instead"
-            answer = "No model is available right now. These sections of the authoring guide match your question."
+            answer = "No model is available right now. " + _sections_answer(passages)
             citations = [x["id"] for x in passages]
     by_id = {x["id"]: x for x in passages}
     return {
@@ -365,3 +378,11 @@ def _ensure_help_index(k: Kernel) -> None:
             return
         if AUTHORING_DOC.exists():
             rag.ingest(conn, files=[AUTHORING_DOC])
+
+
+def _sections_answer(passages: list[dict[str, Any]]) -> str:
+    if not passages:
+        return "Nothing in the authoring guide matches the question."
+    top = passages[0]
+    excerpt = " ".join(str(top["text"]).split())[:420]
+    return f'From the guide, section "{top["heading"] or top["section"]}": {excerpt}'
