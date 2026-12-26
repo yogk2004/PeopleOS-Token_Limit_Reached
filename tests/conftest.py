@@ -194,6 +194,24 @@ def _routing_fake_class():
                     "confidence": 0.9,
                     "reasoning": "scripted",
                 }
+            elif "passages" in payload:
+                question = str(payload.get("question", "")).lower()
+                passages = payload.get("passages") or []
+                if "mars" in question or not passages:
+                    self.default = {
+                        "answer": "The handbook does not cover this.",
+                        "citations": [],
+                        "confidence": 0.2,
+                        "reasoning": "not covered",
+                    }
+                else:
+                    first = passages[0] if isinstance(passages[0], dict) else {}
+                    self.default = {
+                        "answer": f"According to the handbook: {str(first.get('text', ''))[:160]}",
+                        "citations": [str(first.get("id", ""))],
+                        "confidence": 0.9,
+                        "reasoning": "scripted",
+                    }
             elif "answers" in payload:
                 self.default = {
                     "sentiment": "neutral",

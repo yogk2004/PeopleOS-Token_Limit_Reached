@@ -1,0 +1,48 @@
+workflow: helpdesk.v1
+version: "1.0.0"
+pack: helpdesk
+title: Policy question
+description: Cache, then retrieval over the handbook, then a small model with citations; unsure answers go to the HR business partner first.
+trigger:
+  event: helpdesk.question
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+  inputs: { question: "{{ event.question }}", channel: "{{ event.channel }}" }
+  acting_as: requester
+budget_inr: 0.5
+tags: [helpdesk, rag]
+steps:
+  - id: retrieve
+    type: skill
+    title: "1. Semantic cache, then handbook retrieval"
+    skill: helpdesk.retrieve
+    params: { question: "{{ inputs.question }}" }
+    save_as: ctx
+
+  - id: answer
+    type: agent
+    title: "2. Answer from the passages, with citations"
+    when: "{{ not vars.ctx.cache_hit }}"
+    agent: policy_helper
+    confidence_threshold: 0.7
+    on_low_confidence: human_task
+    review_roles: [hr_bp]
+    inputs:
+      question: "{{ inputs.question }}"
+      passages: "{{ vars.ctx.passages }}"
+
+  - id: reply
+    type: skill
+    title: "3. Deliver on the asker's channel; remember good answers"
+    skill: helpdesk.reply
+    params:
+      question: "{{ inputs.question }}"
+      channel: "{{ inputs.channel }}"
+      cache_hit: "{{ vars.ctx.cache_hit }}"
+      answer: "{{ vars.ctx.answer if vars.ctx.cache_hit else (steps.answer.answer if 'answer' in steps.answer else '') }}"
+      citations: "{{ vars.ctx.citations if vars.ctx.cache_hit else (steps.answer.citations if 'citations' in steps.answer else []) }}"
+      confidence: "{{ 1.0 if vars.ctx.cache_hit else (steps.answer.raw_confidence if 'raw_confidence' in steps.answer else 0) }}"
+      human_confirmed: "{{ 'human_confirmed' in steps.answer and steps.answer.human_confirmed }}"
+
+  - id: done
+    type: end

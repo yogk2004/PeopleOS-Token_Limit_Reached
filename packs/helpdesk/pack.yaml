@@ -1,0 +1,11 @@
+pack: helpdesk
+version: "1.0.0"
+title: HR helpdesk
+description: >
+  Policy questions answered from the company handbook: a semantic cache first, then retrieval
+  over the handbook (local embeddings, pgvector) and a small model that answers with citations.
+  Unsure answers go to the HR business partner before they reach the employee. Anything that reads
+  like a complaint is screened in code and routed to the Internal Committee without any model.
+owner_role: hr_ops
+requires_kernel: ">=0.1"
+docs: docs/USER_GUIDE.md#helpdesk

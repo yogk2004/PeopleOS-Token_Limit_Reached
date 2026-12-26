@@ -1,0 +1,19 @@
+skills:
+  - name: helpdesk.retrieve
+    title: Semantic cache, then handbook retrieval
+    action: docs.search
+    is_write: false
+    data_classes: [P1]
+    python: skills.py:retrieve
+  - name: helpdesk.reply
+    title: Deliver the answer on the asker's channel and remember it
+    action: notify.send
+    is_write: true
+    data_classes: [P2]
+    python: skills.py:reply
+  - name: helpdesk.route_complaint
+    title: Route a complaint to the Internal Committee (no model, no text in the run)
+    action: complaint.route
+    is_write: true
+    data_classes: [P1]
+    python: skills.py:route_complaint

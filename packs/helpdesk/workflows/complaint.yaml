@@ -1,0 +1,21 @@
+workflow: helpdesk.complaint.v1
+version: "1.0.0"
+pack: helpdesk
+title: Complaint routed to the committee
+description: Started after the API stored the text in the vault. Carries only ids; no model, no text.
+trigger:
+  event: helpdesk.complaint.routed
+  subject_type: employee
+  subject_id: "{{ event.emp_id }}"
+  inputs: { complaint_id: "{{ event.complaint_id }}", route_type: "{{ event.route_type }}" }
+  acting_as: requester
+budget_inr: 0.0
+tags: [helpdesk, complaint, model-blind]
+steps:
+  - id: route
+    type: skill
+    title: "Route to the committee and acknowledge"
+    skill: helpdesk.route_complaint
+    params: { complaint_id: "{{ inputs.complaint_id }}", route_type: "{{ inputs.route_type }}" }
+  - id: done
+    type: end
