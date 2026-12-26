@@ -126,3 +126,50 @@ lifecycle_visibility:
   on_notice:    { visible_to: [self, manager, hr_ops, hr_head, finance_owner(F&F fields), it_owner(assets), compliance(masked)] }
   exited:       { visible_to: [hr_ops, hr_head, finance_owner(settlement), compliance(masked)], self: "DSAR access export only" }
   archived:     { visible_to: [compliance(statutory holds)], note: "PII anonymised; tombstone keeps audit integrity" }
+
+# What happens in each lifecycle state (the "Access and Visibility" page reads this with
+# lifecycle_visibility above). Rules reference level and band keys, never titles.
+lifecycle:
+  - state: candidate
+    title: Candidate
+    what_happens: "Applied to a requisition. Ranked on job-relevant features only; every rank carries criteria, weights and evidence; a recruiter may override with a logged reason."
+    agents_do: "Extract structured features; draft the ranking explanation."
+    humans_decide: "Shortlist review by the recruiter; rejection is a reserved decision."
+    packs: [hiring_example]
+  - state: offered
+    title: Offered
+    what_happens: "Offer drafted from the band; compensation visible to the HR head and finance only. Consent notice issued."
+    agents_do: "Prepare the offer letter draft and the checklist."
+    humans_decide: "Final offer and compensation are reserved (hiring manager, then HR head)."
+    packs: [hiring_example]
+  - state: preboarding
+    title: Pre-boarding
+    what_happens: "Documents collected with consent, verified from features extracted in code; asset bundle from the role; accounts, laptop, card and payroll provisioned in parallel."
+    agents_do: "Document verdict (confidence-gated), welcome note draft, nudges."
+    humans_decide: "Document exceptions (HR), non-standard assets (Head of IT, reserved exception), buddy and day-1 plan (manager, one tap)."
+    packs: [onboarding]
+  - state: active
+    title: Active
+    what_happens: "Leave by rule, helpdesk answers from the handbook with citations, complaints routed model-blind, data corrections and DSAR on request."
+    agents_do: "Answer questions from retrieved policy text; summarise check-ins."
+    humans_decide: "Short-notice long leave (manager), over-entitlement (policy owner), anything reserved."
+    packs: [leave, helpdesk, concierge]
+  - state: on_notice
+    title: On notice
+    what_happens: "Resignation accepted by named people; T-minus settlement timeline from the two-working-day rule; handover, clearances, full-and-final draft."
+    agents_do: "Approver summary draft; chase pending clearances."
+    humans_decide: "Acceptance, earlier release and the settlement release are reserved (manager, HR business partner, finance controller, HR head)."
+    packs: [exit]
+  - state: exited
+    title: Exited
+    what_happens: "Accounts and card deactivated, assets returned, settlement paid and watched; the person keeps DSAR access to their own export."
+    agents_do: "Nothing that changes the record."
+    humans_decide: "Late settlement alerts go to finance."
+    packs: [exit]
+  - state: archived
+    title: Archived
+    what_happens: "After the retention period identifiers are anonymised; a tombstone keeps the audit chain intact; statutory holds stay with compliance."
+    agents_do: "Nothing."
+    humans_decide: "Compliance manages statutory holds."
+    packs: []
+

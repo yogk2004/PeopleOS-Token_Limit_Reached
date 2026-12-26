@@ -10,7 +10,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from peopleos import __version__
-from peopleos.api.routers import audit, auth, controls, events, health, models, runs, tasks
+from peopleos.api.routers import (
+    audit,
+    auth,
+    controls,
+    events,
+    governance,
+    health,
+    models,
+    people,
+    runs,
+    tasks,
+)
 from peopleos.kernel.errors import (
     ConfigError,
     DatabaseUnavailable,
@@ -86,6 +97,8 @@ def create_app(registry: Registry | None = None) -> FastAPI:
         events.router,
         audit.router,
         controls.router,
+        people.router,
+        governance.router,
     ):
         app.include_router(router, prefix="/api")
     # packs plug their own routes in under /api without touching the kernel
