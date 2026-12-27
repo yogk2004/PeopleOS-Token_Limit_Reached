@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Activity, BookOpen, Briefcase, CalendarDays, DoorOpen, Eye, Inbox, LayoutDashboard, LogOut, MessageSquare, Moon, Palette, Power, ScrollText, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
+import { Activity, BookOpen, Briefcase, CalendarDays, ChevronDown, DoorOpen, Eye, Inbox, LayoutDashboard, LogOut, MessageSquare, Moon, Palette, Power, ScrollText, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useAuth } from "../lib/auth";
@@ -49,6 +49,18 @@ export function ThemeToggle() {
   );
 }
 
+/** The Docs menu in the shell: the public documents, newest reader first. */
+const DOCS_MENU = [
+  { file: "INDEX.md", label: "Documentation index" },
+  { file: "USER_GUIDE.md", label: "User guide" },
+  { file: "DEVELOPER_GUIDE.md", label: "Developer guide" },
+  { file: "ARCHITECTURE.md", label: "Architecture" },
+  { file: "SECURITY_AND_PRIVACY.md", label: "Security and privacy" },
+  { file: "MEASUREMENT.md", label: "Measurement" },
+  { file: "OPERATIONS.md", label: "Operations" },
+  { file: "RISKS.md", label: "Risks" },
+];
+
 export function AppShell() {
   const { me, logout } = useAuth();
   const navigate = useNavigate();
@@ -58,7 +70,7 @@ export function AppShell() {
   const items = NAV.filter((n) => !n.roles || n.roles.some((r) => roles.has(r)));
   return (
     <div className="grid min-h-dvh grid-cols-[240px_1fr] max-md:grid-cols-1">
-      <aside className="flex flex-col border-r border-line bg-surface px-3 py-4 max-md:hidden">
+      <aside className="flex flex-col overflow-y-auto border-r border-line bg-surface px-3 py-4 max-md:hidden">
         <div className="px-2"><Logo /></div>
         <nav className="mt-6 flex flex-col gap-0.5" aria-label="Main">
           {items.map((n) => (
@@ -75,9 +87,19 @@ export function AppShell() {
           ))}
         </nav>
         <div className="mt-auto flex flex-col gap-1 px-1">
-          <a href={`${docs}/INDEX.md`} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink" title="Opens the documentation index">
-            <BookOpen size={18} /> Docs
-          </a>
+          <details className="group rounded-md text-sm text-ink-2">
+            <summary className="flex cursor-pointer list-none items-center gap-3 rounded-md px-3 py-2 hover:bg-surface-2 hover:text-ink" title="Documentation (opens on GitHub or the local docs folder)">
+              <BookOpen size={18} /> <span className="flex-1">Docs</span>
+              <ChevronDown size={14} className="transition-transform group-open:rotate-180" />
+            </summary>
+            <ul className="mt-1 flex flex-col gap-0.5 pl-9 text-xs">
+              {DOCS_MENU.map((d) => (
+                <li key={d.file}>
+                  <a href={`${docs}/${d.file}`} target="_blank" rel="noreferrer" className="block rounded px-2 py-1 hover:bg-surface-2 hover:text-ink" title={`Opens docs/${d.file}`}>{d.label}</a>
+                </li>
+              ))}
+            </ul>
+          </details>
           <div className="mt-2 rounded-md bg-surface-2 p-3 text-xs">
             <div className="font-semibold text-ink">{me?.name}</div>
             <div className="mt-1 flex flex-wrap gap-1">
