@@ -432,8 +432,11 @@ class Harness:
                             step_up_token_id=tok,
                         )
                     else:
+                        # exception, outage, conflict, security, budget: the person confirms the
+                        # situation is handled and the run goes on ("resolved"), never "retry"
+                        # forever
                         self.k.tasks.resolve(
-                            conn, task["task_id"], approver, note="benchmark: resolved"
+                            conn, task["task_id"], approver, "resolved", "benchmark: resolved"
                         )
                 acted += 1
                 self.human_actions += 1
