@@ -1,6 +1,6 @@
 # Hardware profiles. Switch with `peopleos hardware set <profile>` (writes HARDWARE_PROFILE in .env).
 # `peopleos hardware check` records measurements in the hardware_measurement table and, with --write,
-# copies them into the `measured_*` fields below; `peopleos models test --eval --write` fills eval_accuracy.
+# copies them into the `measured_*` fields below; `peopleos models eval --write` fills eval_accuracy.
 # Docs: docs/HARDWARE_PROFILES.md.
 default: ram_4gb
 profiles:

@@ -1,3 +1,5 @@
+[Docs index](INDEX.md) · [User guide](USER_GUIDE.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md)
+
 # Recipes: five small service lines
 
 Each recipe is a pack you can build in an hour from `packs/_template` (see

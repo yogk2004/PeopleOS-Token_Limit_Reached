@@ -143,7 +143,7 @@ def doctor() -> None:
 # ---------------------------------------------------------------- database
 @db_app.command("migrate")
 def db_migrate() -> None:
-    """Apply pending SQL migrations (and pack migrations)."""
+    """Apply pending SQL migrations from migrations/ (pack migrations are listed by `pack check`, not applied here)."""
     from peopleos.kernel.db import get_db
     from peopleos.kernel.migrate import run_migrations
 
@@ -308,7 +308,7 @@ def test(
     lint: bool = typer.Option(True, "--lint/--no-lint", help="run ruff first"),
     extra: list[str] = typer.Argument(None),
 ) -> None:
-    """Run lint, type checks and the pytest suite (governance failures block release)."""
+    """Run lint and the pytest suite (governance failures block release); mypy runs in CI."""
     env = dict(os.environ)
     if lint:
         rc = subprocess.run(

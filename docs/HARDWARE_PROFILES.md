@@ -1,3 +1,5 @@
+[Docs index](INDEX.md) · [User guide](USER_GUIDE.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md)
+
 # Hardware profiles
 
 A profile says which local model fills tier T1, how much memory the stack should need, how many

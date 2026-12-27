@@ -1,3 +1,5 @@
+[Docs index](INDEX.md) · [User guide](USER_GUIDE.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md)
+
 # Writing policy rules
 
 PeopleOS decides leave, notice periods, full-and-final (F&F) timelines, gratuity, provident

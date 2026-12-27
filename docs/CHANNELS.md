@@ -1,3 +1,5 @@
+[Docs index](INDEX.md) · [User guide](USER_GUIDE.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md)
+
 # Channels: web, Slack and Teams
 
 People ask and act where they work. A channel is a thin adapter over the same kernel: the same

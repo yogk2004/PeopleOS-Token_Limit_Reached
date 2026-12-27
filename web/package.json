@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "TBO PeopleOS web app (React + Vite + TypeScript + Tailwind + Motion). Versions are pinned exactly; nothing newer than 2026-12-19 without a stated reason (see LICENSES.md).",
+  "description": "TBO PeopleOS web app (React + Vite + TypeScript + Tailwind + Motion). Versions are pinned exactly; nothing newer than 2026-12-19 without a stated reason (see ../LICENSES.md at the repository root).",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

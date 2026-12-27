@@ -274,7 +274,7 @@ export function DashboardPage() {
             <Row label="Complaints routed" value={int.format(s.compliance.complaints_routed)} hint="to the committee vault, no model ever sees the text" />
             <Row label="Model payloads logged" value={int.format(s.compliance.model_payloads_logged)} hint="every model input is kept, masked, for the viewer" />
             <Row label="Active data key" value={s.compliance.encryption_key.key_id ? s.compliance.encryption_key.key_id.slice(0, 12) : "–"} hint={s.compliance.encryption_key.created_at ? `since ${when(s.compliance.encryption_key.created_at)}` : "no key yet"} />
-            <Row label="Last retention job" value={s.compliance.retention_last_job.ran_at ? when(s.compliance.retention_last_job.ran_at) : "not run"} hint={s.compliance.retention_last_job.entity ? `${s.compliance.retention_last_job.action} ${s.compliance.retention_last_job.entity}: ${s.compliance.retention_last_job.rows_affected ?? 0} rows` : "peopleos retention run"} />
+            <Row label="Last retention job" value={s.compliance.retention_last_job.ran_at ? when(s.compliance.retention_last_job.ran_at) : "not run"} hint={s.compliance.retention_last_job.entity ? `${s.compliance.retention_last_job.action} ${s.compliance.retention_last_job.entity}: ${s.compliance.retention_last_job.rows_affected ?? 0} rows` : "peopleos privacy retention"} />
           </ul>
         </Card>
         <Card eyebrow="Safe failure" title="What broke and how it stopped" animate={false} actions={<DocsLink file="OPERATIONS.md" anchor="safe-failure">Runbook</DocsLink>}>

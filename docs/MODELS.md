@@ -1,3 +1,5 @@
+[Docs index](INDEX.md) · [User guide](USER_GUIDE.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md)
+
 # Models: the gateway, tiers, PII egress, cost meter
 
 PeopleOS never lets code call a model directly. Every call goes through `ModelGateway.complete`

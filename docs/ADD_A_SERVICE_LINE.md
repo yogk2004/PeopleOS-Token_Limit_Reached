@@ -1,3 +1,5 @@
+[Docs index](INDEX.md) · [User guide](USER_GUIDE.md) · [Developer guide](DEVELOPER_GUIDE.md) · [Architecture](ARCHITECTURE.md)
+
 # How to add a new service line
 
 A service line is a **pack**: a directory under `packs/` that the worker loads at start. It brings
