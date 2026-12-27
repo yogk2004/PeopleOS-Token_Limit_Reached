@@ -191,6 +191,8 @@ def test_governance_matrix_is_readable_by_everyone(client, settings, kernel):
     assert "reserved_approve" in g["roles"]["agent"]["never"]
     assert g["you"]["roles"] == ["employee"] and "chat" in g["you"]["actions"]
     assert g["reserved"]["entries"] and g["reserved"]["version"] == kernel.reserved.version
+    # the page reads the approver chain flat; every entry carries one (a list, maybe empty)
+    assert all(isinstance(e["chain"], list) and e["mode"] for e in g["reserved"]["entries"])
     hr = client.get("/api/governance", headers=_login(client, "kavya.iyer@tbo.example", settings))
     assert hr.json()["lifecycle"][3]["count"] > 1000
 

@@ -452,3 +452,18 @@ export interface AdverseReport {
   dimensions: Record<string, { threshold: number; rows: AdverseRow[]; flagged_groups: string[]; verdict: string; note: string }>;
   never_model_input: boolean; note: string;
 }
+
+// ---- controls (kill switch) and model inputs ----
+export interface ControlRow { target_type: string; target_id: string; paused: boolean; reason: string | null; set_by: string | null; set_at: string }
+export interface ModelTierEntry { key: string; provider: string; name: string; region: string; location: string; free_tier: boolean; price_usd_per_mtok: { in: number; out: number }; price_confidence: string; licence: string; enabled: boolean; skipped_because: string | null }
+export interface ModelConfig {
+  mode: string; hardware_profile: string; price_table_version: string; fx_inr_per_usd: number; rules_only: boolean;
+  tiers: Record<string, ModelTierEntry[]>; budgets: Record<string, unknown>; hosted_list_cost_today_inr: number;
+  egress: { never_send: string[]; region_allow_production: string[]; tokenise_keys: string[] };
+}
+export interface PayloadRow { id: number; ts: string; run_id: string | null; step_run_id: string | null; agent_id: string | null; tier: string; provider: string; model: string; hosting_region: string | null; hosting_location: string | null; purpose: string | null; tokens_in: number; tokens_out: number; cost_inr: number; fields_sent: number; fields_dropped: number }
+export interface DroppedField { field: string; reason: string }
+export interface PayloadDetail extends Omit<PayloadRow, "fields_sent" | "fields_dropped"> { fields_sent: string[]; fields_dropped: DroppedField[]; masked_payload: unknown; masked_entities: Array<Record<string, unknown>>; response_summary: unknown }
+export interface CostTotals { calls: number; errors: number; retries: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; credits_used_usd: number; compute_seconds: number }
+export interface CostByModel { provider: string; model: string; tier: string; hosting_region: string | null; calls: number; errors: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; avg_latency_ms: number }
+export interface CostSummary { since_days: number; totals: CostTotals; by_model: CostByModel[]; per_workflow: Array<Record<string, unknown>>; hosted_list_cost_today_inr: number; daily_hosted_budget_inr: number; price_table_version: string }

@@ -138,3 +138,57 @@ def test_hiring_board_ranks_blind_with_reasons_and_logged_override(
     page.keyboard.press("Escape")
     page.get_by_text("Adverse impact (four-fifths test)", exact=False).wait_for()
     assert page.get_by_text("never a model input", exact=False).first.is_visible()
+
+
+def test_access_page_renders_the_matrix(page: Page, web_url: str) -> None:
+    _login(page, web_url, "kavya.iyer@tbo.example")
+    page.get_by_role("link", name="Access & visibility").click()
+    page.get_by_role("heading", name="Access and visibility").wait_for()
+    page.get_by_text("Candidate to archived", exact=False).first.wait_for()
+    _settled_shot(page, "09_access_visibility")
+
+
+def test_kill_switch_pauses_everything_and_resumes(page: Page, web_url: str) -> None:
+    """Scenario 9 on screen: the Head of HR pauses every agent with a reason, the page shows the
+    parked state and who set it, then resumes. Both flips are audit rows."""
+    _login(page, web_url, "kavya.iyer@tbo.example")
+    page.get_by_role("link", name="Controls").click()
+    page.get_by_role("heading", name="Controls and kill switch").wait_for()
+    page.get_by_text("Running", exact=True).first.wait_for()
+    try:
+        page.get_by_role("button", name="Pause all agents").click()
+        confirm = page.get_by_role("button", name="Pause everything")
+        assert confirm.is_disabled()  # no reason, no pause
+        page.get_by_label("Reason", exact=True).fill("Demo: incident drill, pausing every agent")
+        confirm.click()
+        page.get_by_text("Paused", exact=True).first.wait_for()
+        page.get_by_text("incident drill", exact=False).first.wait_for()
+        assert page.get_by_text("Set by", exact=False).first.is_visible()
+        _settled_shot(page, "07_kill_switch")
+    finally:
+        resume = page.get_by_role("button", name="Resume all agents")
+        if resume.count():
+            resume.click()
+            page.get_by_label("Reason", exact=True).fill("Drill over, resuming")
+            page.get_by_role("button", name="Resume everything").click()
+            page.get_by_text("Running", exact=True).first.wait_for()
+
+
+def test_model_input_viewer_shows_only_masked_payloads(page: Page, web_url: str) -> None:
+    """Scenario 5 on screen: the payload log opens one call and shows the masked payload with the
+    fields the egress guard dropped. No e-mail, Aadhaar- or PAN-shaped value appears."""
+    _login(page, web_url, "kavya.iyer@tbo.example")
+    page.get_by_role("link", name="Model inputs").click()
+    page.get_by_role("heading", name="Model inputs").wait_for()
+    page.get_by_text("Never sent to any model").wait_for()
+    first = page.locator("table tbody tr").first
+    first.wait_for()
+    first.click()
+    drawer = page.get_by_role("dialog")
+    drawer.get_by_text("What the model saw").wait_for()
+    drawer.get_by_text("Fields dropped", exact=False).wait_for()
+    payload = drawer.locator("pre").first.inner_text()
+    assert "@tbo.example" not in payload and "@mail.example" not in payload
+    assert not re.search(r"\b\d{4}\s?\d{4}\s?\d{4}\b", payload)  # Aadhaar-shaped
+    assert not re.search(r"\b[A-Z]{5}\d{4}[A-Z]\b", payload)  # PAN-shaped
+    _settled_shot(page, "08_model_input_viewer")

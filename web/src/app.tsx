@@ -14,6 +14,8 @@ import { LoginPage } from "./pages/Login";
 import { OnboardingPage } from "./pages/Onboarding";
 import { PeoplePage } from "./pages/People";
 import { AccessPage } from "./pages/Access";
+import { ControlsPage } from "./pages/Controls";
+import { ModelInputsPage } from "./pages/ModelInputs";
 import { DashboardPage } from "./pages/Dashboard";
 import { PoliciesPage } from "./pages/Policies";
 import { RunDetailPage } from "./pages/RunDetail";
@@ -50,6 +52,8 @@ export function App() {
                 <Route path="runs" element={<RunsPage />} />
                 <Route path="people" element={<PeoplePage />} />
           <Route path="access" element={<AccessPage />} />
+          <Route path="controls" element={<ControlsPage />} />
+          <Route path="model-inputs" element={<ModelInputsPage />} />
           <Route path="dashboard" element={<DashboardPage />} />
           <Route path="policies" element={<PoliciesPage />} />
           <Route path="hiring" element={<HiringPage />} />

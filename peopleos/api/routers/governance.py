@@ -26,6 +26,19 @@ LIFECYCLE_ORDER = (
 )
 
 
+def _flat_entry(e: dict[str, Any]) -> dict[str, Any]:
+    """The registry nests the approver (chain, mode, by_policy_owner); the page reads them flat."""
+    approver = e.get("approver") or {}
+    return {
+        **e,
+        "chain": list(approver.get("chain") or []),
+        "mode": approver.get("mode") or "sequential",
+        "by_policy_owner": bool(approver.get("by_policy_owner")),
+        "evidence_required": list(e.get("evidence_required") or []),
+        "actions": list(e.get("actions") or []),
+    }
+
+
 @router.get("/governance")
 def get_governance(
     p: Principal = Depends(human),
@@ -92,7 +105,7 @@ def get_governance(
         "lifecycle": lifecycle,
         "reserved": {
             "version": k.reserved.version,
-            "entries": [e.as_dict() for e in k.reserved.entries],
+            "entries": [_flat_entry(e.as_dict()) for e in k.reserved.entries],
         },
         "you": {
             "roles": list(p.roles),
