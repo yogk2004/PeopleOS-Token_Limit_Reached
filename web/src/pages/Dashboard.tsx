@@ -62,10 +62,21 @@ function aggregate(fams: Record<string, FamilyMetrics>): Aggregate {
   };
 }
 
-function sumBy(fams: Record<string, FamilyMetrics>, key: "cost_by_tier" | "cost_by_hardware_profile"): Array<{ label: string; value: number }> {
-  const acc: Record<string, number> = {};
-  for (const f of Object.values(fams)) for (const [k, v] of Object.entries(f[key] ?? {})) acc[k] = (acc[k] ?? 0) + v;
-  return Object.entries(acc).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+// A benchmark family reports cost_by_tier as { tier: { calls, cost_inr, list_cost_inr } } and
+// cost_by_hardware_profile as { profile: cost_inr }; both shapes are summed here.
+function sumBy(fams: Record<string, FamilyMetrics>, key: "cost_by_tier" | "cost_by_hardware_profile"): Array<{ label: string; value: number; hint?: string }> {
+  const acc: Record<string, { value: number; calls: number }> = {};
+  for (const f of Object.values(fams)) {
+    for (const [k, v] of Object.entries(f[key] ?? {})) {
+      const cost = typeof v === "number" ? v : Number(v?.cost_inr ?? 0);
+      const calls = typeof v === "number" ? 0 : Number(v?.calls ?? 0);
+      const cur = acc[k] ?? { value: 0, calls: 0 };
+      acc[k] = { value: cur.value + (Number.isFinite(cost) ? cost : 0), calls: cur.calls + (Number.isFinite(calls) ? calls : 0) };
+    }
+  }
+  return Object.entries(acc)
+    .map(([label, { value, calls }]) => ({ label, value, hint: calls ? `${int.format(calls)} model calls` : undefined }))
+    .sort((a, b) => b.value - a.value);
 }
 
 type Source = "live" | "benchmark";

@@ -298,7 +298,7 @@ export interface FamilyMetrics {
   completed?: number;
   cost_inr?: Stats;
   list_cost_inr_total?: number;
-  cost_by_tier?: Record<string, number>;
+  cost_by_tier?: Record<string, number | { calls?: number; cost_inr?: number; list_cost_inr?: number }>;
   cost_by_hardware_profile?: Record<string, number>;
   models?: Array<{ provider?: string; model: string; calls: number; cost_inr: number }>;
   model_calls?: number;
