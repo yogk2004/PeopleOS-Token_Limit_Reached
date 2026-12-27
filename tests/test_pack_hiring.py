@@ -524,3 +524,42 @@ def test_kernel_has_no_reference_to_the_hiring_pack():
         assert "peopleos.kernel.engine.executor" not in text, (
             "packs use skills, not engine internals"
         )
+
+
+def test_a_cancelled_ranking_can_be_imported_again(kernel, client, settings, people, fresh):
+    """One run per event: a second click imports nothing. After a run is cancelled (an operator
+    reset), the same application gets a fresh event id and ranks again."""
+    tara = _login(client, "tara.bose@tbo.example", settings)
+    again = client.post(f"/api/hiring/requisitions/{REQ}/applications/import", headers=tara)
+    assert again.status_code == 200 and again.json()["started_runs"] == []
+    cand = "CAND-0010"
+    with _sys(kernel) as conn:
+        run = conn.execute(
+            "select run_id from workflow_run where subject_type = 'candidate' and subject_id = %s order by started_at desc limit 1",
+            (cand,),
+        ).fetchone()
+        assert run is not None
+        conn.execute(
+            "update step_run set state = 'skipped', ended_at = now() where run_id = %s and state in ('queued','waiting','human','claimed','paused')",
+            (run["run_id"],),
+        )
+        conn.execute(
+            "update human_task set status = 'cancelled' where run_id = %s and status = 'open'",
+            (run["run_id"],),
+        )
+        conn.execute(
+            "update workflow_run set state = 'cancelled', ended_at = now() where run_id = %s",
+            (run["run_id"],),
+        )
+        conn.execute(
+            "update candidate set stage = 'applied', ranking = null where cand_id = %s", (cand,)
+        )
+    r = client.post(f"/api/hiring/requisitions/{REQ}/applications/import", headers=tara)
+    assert r.status_code == 200, r.text
+    assert r.json()["applications"] == 1 and len(r.json()["started_runs"]) == 1
+    kernel.engine.run_until_idle()
+    with _sys(kernel) as conn:
+        row = conn.execute(
+            "select stage, ranking from candidate where cand_id = %s", (cand,)
+        ).fetchone()
+    assert row["stage"] == "ranked" and row["ranking"]["rank"] >= 1

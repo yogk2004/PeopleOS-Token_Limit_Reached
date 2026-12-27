@@ -263,10 +263,16 @@ def import_applications(
         purpose="rank new applications",
     )
     with k.db.tx(ctx=DbContext.system()) as conn:
+        # `attempt` counts the candidate's earlier runs. The engine derives the event id from the
+        # payload, so a second click starts nothing (one run per event), while an application
+        # whose run was cancelled can be imported again with a new id.
         cands = [
-            str(r["cand_id"])
+            (str(r["cand_id"]), int(r["earlier_runs"]))
             for r in conn.execute(
-                """select c.cand_id from candidate c
+                """select c.cand_id,
+                          (select count(*) from workflow_run w where w.subject_type = 'candidate'
+                              and w.subject_id = c.cand_id) as earlier_runs
+                     from candidate c
                     where c.req_id = %s and c.stage = 'applied' and c.ranking is null
                       and not exists (select 1 from workflow_run w where w.subject_type = 'candidate'
                                         and w.subject_id = c.cand_id and w.state = any(%s))
@@ -275,7 +281,7 @@ def import_applications(
             ).fetchall()
         ]
         runs: list[str] = []
-        for cand_id in cands:
+        for cand_id, earlier in cands:
             runs += k.engine.ingest_event(
                 conn,
                 "candidate.applied",
@@ -284,6 +290,7 @@ def import_applications(
                     "req_id": req_id,
                     "subject_id": cand_id,
                     "source": "careers_portal",
+                    "attempt": earlier + 1,
                 },
                 principal=Principal.system("careers-portal"),
             )
