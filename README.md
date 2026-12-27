@@ -1,8 +1,8 @@
-# TBO PeopleOS
+# PeopleOS
 
 **Agents do the work. People make the decisions that matter.**
 
-TBO PeopleOS is an agent-first HR platform for onboarding, leave, helpdesk, resignation and exit, with a hiring example built on the same kernel. Agents draft, extract, route and chase. Every action an agent takes, including a read, passes a policy decision point. Reserved decisions always wait for a named human with re-authentication, and no agent can ever approve, delegate or switch anything off. Sensitive personal data never reaches a model. Costs are measured from real runs, not estimated.
+PeopleOS is an agent-first HR platform for onboarding, leave, helpdesk, resignation and exit, with a hiring example built on the same kernel. Agents draft, extract, route and chase. Every action an agent takes, including a read, passes a policy decision point. Reserved decisions always wait for a named human with re-authentication, and no agent can ever approve, delegate or switch anything off. Sensitive personal data never reaches a model. Costs are measured from real runs, not estimated.
 
 **Start here:** [User guide](docs/USER_GUIDE.md) (for evaluators) · [Developer guide](docs/DEVELOPER_GUIDE.md) · [Docs index](docs/INDEX.md)
 
@@ -75,19 +75,244 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the ten diagrams (layers, 
 
 ## Quick start
 
-Prerequisites: Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22+, Docker Desktop, Git. Ollama is optional (the 4 GB profile pulls `qwen2.5:1.5b`; without it the system runs on rules and human tasks).
+Prerequisites: **Python 3.12**, **[uv](https://docs.astral.sh/uv/)**, **Node 22+**, **Docker Desktop**, **Git**. Ollama is optional (the 4 GB profile pulls `qwen2.5:1.5b`; without it the system runs on rules and human tasks).
+
+### Step 1 — Install the prerequisites
+
+Each block below checks what's already installed and installs only what's missing. Pick the one for your OS, expand it, and run it.
+
+<details>
+<summary><strong>Windows</strong> (PowerShell — winget ships with Windows 11 / updated Windows 10)</summary>
+
+```powershell
+function Test-Cmd($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
+function Refresh-Path {
+    $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" +
+                [System.Environment]::GetEnvironmentVariable("Path","User")
+}
+
+if (-not (Test-Cmd winget)) {
+    Write-Host "winget missing. Install 'App Installer' from the Microsoft Store, then re-run." -ForegroundColor Red
+    exit 1
+}
+
+if (-not (Test-Cmd git)) {
+    winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements
+    Refresh-Path
+}
+Write-Host "Git: $(git --version)" -ForegroundColor Green
+
+if (-not (Test-Cmd python) -or ((python --version) -notmatch "3\.12")) {
+    winget install --id Python.Python.3.12 -e --accept-package-agreements --accept-source-agreements
+    Refresh-Path
+}
+Write-Host "Python: $(python --version)" -ForegroundColor Green
+
+if (-not (Test-Cmd uv)) {
+    powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+    Refresh-Path
+    $env:Path += ";$env:USERPROFILE\.local\bin"
+}
+Write-Host "uv: $(uv --version)" -ForegroundColor Green
+
+$nodeMajor = 0
+if (Test-Cmd node) { $nodeMajor = [int]((node --version) -replace 'v(\d+)\..*','$1') }
+if ($nodeMajor -lt 22) {
+    winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements
+    Refresh-Path
+}
+Write-Host "Node: $(node --version)" -ForegroundColor Green
+
+if (-not (Test-Cmd docker)) {
+    winget install --id Docker.DockerDesktop -e --accept-package-agreements --accept-source-agreements
+    Write-Host "Docker Desktop installed. Launch it from the Start menu once (it needs WSL2 + a restart on first run)." -ForegroundColor Yellow
+} else {
+    Write-Host "Docker: $(docker --version)" -ForegroundColor Green
+}
+
+# optional: winget install --id Ollama.Ollama -e
+
+Write-Host "`nClose and reopen your terminal so PATH changes apply everywhere." -ForegroundColor Cyan
+```
+
+</details>
+
+<details>
+<summary><strong>macOS</strong> (bash/zsh terminal, Homebrew)</summary>
+
+```bash
+#!/usr/bin/env bash
+set -e
+has() { command -v "$1" >/dev/null 2>&1; }
+
+if ! has brew; then
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  if [ -d /opt/homebrew/bin ]; then eval "$(/opt/homebrew/bin/brew shellenv)"; echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
+  else eval "$(/usr/local/bin/brew shellenv)"; echo 'eval "$(/usr/local/bin/brew shellenv)"' >> ~/.zprofile; fi
+fi
+echo "Homebrew: $(brew --version | head -1)"
+
+has git || brew install git
+echo "Git: $(git --version)"
+
+has python3.12 || { brew install python@3.12; brew link --overwrite python@3.12; }
+echo "Python: $(python3.12 --version)"
+
+if ! has uv; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
+  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+fi
+echo "uv: $(uv --version)"
+
+NODE_MAJOR=0; has node && NODE_MAJOR=$(node --version | sed 's/v\([0-9]*\).*/\1/')
+if [ "$NODE_MAJOR" -lt 22 ]; then brew install node@22; brew link --overwrite node@22; fi
+echo "Node: $(node --version)"
+
+if ! has docker; then
+  brew install --cask docker
+  echo "Docker Desktop installed. Open Docker.app from Launchpad once to finish setup."
+else
+  echo "Docker: $(docker --version)"
+fi
+
+# optional: brew install ollama
+
+echo "Open a new terminal tab so PATH changes apply everywhere."
+```
+
+</details>
+
+<details>
+<summary><strong>Linux</strong> (bash — Debian/Ubuntu, Fedora or Arch; auto-detects the package manager)</summary>
+
+```bash
+#!/usr/bin/env bash
+set -e
+has() { command -v "$1" >/dev/null 2>&1; }
+
+if has apt-get; then PM=apt; elif has dnf; then PM=dnf; elif has pacman; then PM=pacman
+else echo "Unsupported package manager — install git, python3.12, node 22+, docker manually."; exit 1; fi
+echo "Package manager: $PM"
+
+if ! has git; then
+  case "$PM" in
+    apt) sudo apt-get update && sudo apt-get install -y git ;;
+    dnf) sudo dnf install -y git ;;
+    pacman) sudo pacman -Sy --noconfirm git ;;
+  esac
+fi
+echo "Git: $(git --version)"
+
+if ! has python3.12; then
+  case "$PM" in
+    apt) sudo add-apt-repository -y ppa:deadsnakes/ppa && sudo apt-get update && sudo apt-get install -y python3.12 python3.12-venv ;;
+    dnf) sudo dnf install -y python3.12 ;;
+    pacman) sudo pacman -Sy --noconfirm python ;;
+  esac
+fi
+echo "Python: $(python3.12 --version)"
+
+if ! has uv; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
+  grep -qxF 'export PATH="$HOME/.local/bin:$PATH"' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+fi
+echo "uv: $(uv --version)"
+
+NODE_MAJOR=0; has node && NODE_MAJOR=$(node --version | sed 's/v\([0-9]*\).*/\1/')
+if [ "$NODE_MAJOR" -lt 22 ]; then
+  case "$PM" in
+    apt) curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs ;;
+    dnf) curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash - && sudo dnf install -y nodejs ;;
+    pacman) sudo pacman -Sy --noconfirm nodejs npm ;;
+  esac
+fi
+echo "Node: $(node --version)"
+
+if ! has docker; then
+  curl -fsSL https://get.docker.com | sudo sh
+  sudo usermod -aG docker "$USER"
+  echo "Added $USER to the docker group — log out/in (or run 'newgrp docker') for it to take effect."
+fi
+echo "Docker: $(docker --version)"
+
+# optional: curl -fsSL https://ollama.com/install.sh | sh
+
+echo "Open a new shell session so PATH and group changes apply."
+```
+
+</details>
+
+### Step 2 — Start Docker Desktop
+
+Launch Docker Desktop (Windows/macOS) and wait for the tray/menu-bar icon to say it's running — the CLI being installed is not the same as the engine being up. Confirm with:
+
+```bash
+docker info
+```
+
+If that errors with something like `cannot find the file specified` or `Cannot connect to the Docker daemon`, Docker Desktop isn't running yet; open it and wait, then try again. On Linux the daemon runs as a service and needs no manual launch (`sudo systemctl status docker` to check).
+
+### Step 3 — Clone and configure
 
 ```bash
 git clone https://github.com/yogk2004/PeopleOS-Token_Limit_Reached.git
 cd PeopleOS-Token_Limit_Reached
 uv sync --all-extras            # locked, hashed dependencies
-cp .env.example .env            # set DEMO_PASSWORD, SECRET_KEY, PEOPLEOS_MASTER_KEY and the keys you have
+```
+
+Copy the env template, then fill it in:
+
+<details>
+<summary><strong>macOS / Linux</strong></summary>
+
+```bash
+cp .env.example .env
+```
+
+</details>
+
+<details>
+<summary><strong>Windows</strong> (PowerShell or cmd)</summary>
+
+```powershell
+copy .env.example .env
+```
+
+</details>
+
+Open `.env` and set at least `DEMO_PASSWORD` plus whichever API keys you have (`GROQ_API_KEY`, `GEMINI_API_KEY`, etc. — all optional, the system runs on rules without them). Two values can't be left as the `change-me-64-hex` placeholder or the next steps will fail with a `non-hexadecimal number` error: `SECRET_KEY` (signs session tokens) and `PEOPLEOS_MASTER_KEY` (wraps the PII encryption keys). Generate a fresh 64-character hex string for **each** of them — don't reuse the same value twice:
+
+<details>
+<summary><strong>Windows / macOS / Linux</strong> — generate a secret (run twice, once per key)</summary>
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+</details>
+
+Paste the two outputs into `.env`:
+
+```
+SECRET_KEY=<first generated value>
+PEOPLEOS_MASTER_KEY=<second generated value>
+```
+
+### Step 4 — Bring up the stack
+
+```bash
 uv run peopleos up              # Postgres (pgvector) and the mock vendor systems, on 127.0.0.1 only
 uv run peopleos doctor
 uv run peopleos db migrate
 uv run peopleos seed            # 1,800+ synthetic people, policies, candidates
 uv run peopleos hardware pull   # optional: the profile's local model through Ollama
-# three terminals
+```
+
+### Step 5 — Run it (three terminals)
+
+```bash
 uv run peopleos run api
 uv run peopleos run worker
 uv run peopleos run web         # http://127.0.0.1:5173 (runs npm ci the first time)
