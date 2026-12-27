@@ -21,8 +21,8 @@ const NAV: NavItem[] = [
   { to: "/hiring", label: "Hiring", icon: <Briefcase size={18} />, roles: ["recruiter", "hr_ops", "hr_head", "compliance"] },
   { to: "/people", label: "People", icon: <Users size={18} /> },
   { to: "/access", label: "Access & visibility", icon: <ShieldCheck size={18} /> },
-  { to: "/controls", label: "Controls", icon: <Power size={18} />, roles: ["hr_head", "it_owner", "admin_owner", "finance_owner", "compliance"] },
-  { to: "/model-inputs", label: "Model inputs", icon: <Eye size={18} />, roles: ["hr_head", "hr_ops", "compliance", "it_owner"] },
+  { to: "/controls", label: "Controls", icon: <Power size={18} />, roles: ["hr_head", "it_head", "it_owner", "admin_owner", "finance_owner", "compliance"] },
+  { to: "/model-inputs", label: "Model inputs", icon: <Eye size={18} />, roles: ["hr_head", "hr_ops", "compliance", "it_head"] },
   { to: "/design-system", label: "Design system", icon: <Palette size={18} /> },
 ];
 

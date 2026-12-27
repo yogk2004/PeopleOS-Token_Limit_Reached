@@ -44,7 +44,7 @@ export function ControlsPage() {
   const roles = new Set(me?.roles ?? []);
   const canAll = roles.has("hr_head");
   const canTarget = canAll || roles.has("it_owner") || roles.has("admin_owner") || roles.has("finance_owner");
-  const canRules = roles.has("hr_head") || roles.has("it_owner");
+  const canRules = roles.has("hr_head") || roles.has("it_head"); // the Head of IT, not every IT owner
 
   const [rows, setRows] = useState<ControlRow[] | null>(null);
   const [cfg, setCfg] = useState<ModelConfig | null>(null);

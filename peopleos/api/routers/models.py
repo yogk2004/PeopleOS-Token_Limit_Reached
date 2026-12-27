@@ -15,8 +15,8 @@ from peopleos.kernel.models.cost import CostMeter
 from peopleos.kernel.principal import Principal
 
 router = APIRouter(tags=["models"])
-VIEWERS = ("hr_head", "hr_ops", "compliance", "it_owner")
-SWITCHERS = ("hr_head", "it_owner")
+VIEWERS = ("hr_head", "hr_ops", "compliance", "it_head")
+SWITCHERS = ("hr_head", "it_head")
 
 
 def _gateway(k: Kernel) -> Any:
