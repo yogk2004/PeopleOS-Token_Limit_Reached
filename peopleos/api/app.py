@@ -21,6 +21,7 @@ from peopleos.api.routers import (
     models,
     people,
     policies,
+    privacy,
     runs,
     tasks,
 )
@@ -100,6 +101,7 @@ def create_app(registry: Registry | None = None) -> FastAPI:
         audit.router,
         controls.router,
         people.router,
+        privacy.router,
         governance.router,
         dashboard.router,
         policies.router,

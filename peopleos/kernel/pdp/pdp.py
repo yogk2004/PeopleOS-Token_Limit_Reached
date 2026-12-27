@@ -31,7 +31,15 @@ AGENT_NEVER_ACTIONS = {
     "policy.publish": "policy_edit",
     "policy.activate": "policy_edit",
     "registry.publish": "policy_edit",
+    # privacy jobs (deliverable H): a human with the grant, never an agent acting for one
+    "run_dsar": "export_another_persons_data",
+    "erase_personal_data": "erase_personal_data",
+    "run_retention": "run_retention",
 }
+
+# Granted only by an explicit `actions:` entry in governance.yaml. The "HR may write anything in
+# its scope" fallback below never covers them.
+EXPLICIT_GRANT_ACTIONS = frozenset({"run_dsar", "erase_personal_data", "run_retention"})
 
 
 @dataclass
@@ -361,6 +369,13 @@ class PolicyDecisionPoint:
                 "ALLOW", "role.own_write", "an employee may act on their own record"
             )
         if req.is_write and eff.scopes.get("all") and req.resource_type:
+            if req.action in EXPLICIT_GRANT_ACTIONS:
+                return PolicyDecision(
+                    "DENY",
+                    "role.explicit_grant",
+                    f"{req.action} needs an explicit grant in governance.yaml; "
+                    f"{list(p.roles)} have none",
+                )
             return PolicyDecision(
                 "ALLOW", "role.all_write", f"{p.roles} may write {req.resource_type}"
             )

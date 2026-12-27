@@ -62,7 +62,7 @@ roles:
     inherits: [employee]
     scopes: { all: true }
     data_all: { P1: [read], P2: [read_masked], P3: [read_masked] }
-    actions: [approve_when_named, approve_policy_second, run_dsar, view_all_audit, adverse_impact_report]
+    actions: [approve_when_named, approve_policy_second, run_dsar, erase_personal_data, run_retention, view_all_audit, adverse_impact_report]
   it_owner:
     description: IT asset and account owner
     inherits: [employee]
@@ -98,7 +98,7 @@ roles:
     scopes: { act_for_only: true }
     data: { P0: [read], P1: [read], P2: [read_tokenised], P3: [none] }
     actions: [propose, execute_allowed_skills]
-    never: [reserved_approve, policy_edit, kill_switch, delegate, view_audit_of_others]
+    never: [reserved_approve, policy_edit, kill_switch, delegate, view_audit_of_others, run_dsar, erase_personal_data, run_retention]
   system:
     description: The kernel acting on a system event (HRIS webhook, timer). Always audited.
     scopes: { all: true }
@@ -117,6 +117,20 @@ reveal_rules:
 bulk_read:
   default_row_limit: 50
   alert_threshold_rows_per_minute: 200
+
+# Retention and erasure (deliverable H). `peopleos privacy retention` applies this; compliance can run it
+# from the API too. Days are counted from the row's timestamp; 0 keeps a table forever. Exited people
+# are anonymised (identifiers overwritten, encrypted fields nulled, row kept as a tombstone) once the
+# statutory hold has passed, or earlier when the person asks (an open erasure request). A person with
+# `dpdp_flags.statutory_hold = true` is never anonymised until compliance lifts the flag.
+retention:
+  chat_message_days: 180
+  notification_days: 90
+  read_access_log_days: 365
+  model_payload_log_days: 90          # masked copies of what a model saw; the cost ledger keeps its totals
+  exited_anonymise_after_days: 2555   # 7 years of payroll and statutory records, then erase
+  hold_flag: statutory_hold
+  dsar_sla_days: 30                   # a data-subject request gets a due date this many days out
 
 lifecycle_visibility:
   candidate:    { visible_to: [recruiter, hiring_manager, hr_ops, hr_head], fields_hidden: [salary, protected_attributes] }
