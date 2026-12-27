@@ -563,3 +563,54 @@ def test_a_cancelled_ranking_can_be_imported_again(kernel, client, settings, peo
             "select stage, ranking from candidate where cand_id = %s", (cand,)
         ).fetchone()
     assert row["stage"] == "ranked" and row["ranking"]["rank"] >= 1
+
+
+def test_a_cancelled_rejection_request_can_be_made_again(kernel, client, settings, people, fresh):
+    """A second request while one waits is refused (409); after the run is cancelled the same
+    request gets a fresh event id and parks on a new reserved task."""
+    tara = _login(client, "tara.bose@tbo.example", settings)
+    with _sys(kernel) as conn:
+        # a ranked application nobody has asked to reject yet (earlier tests rejected one)
+        row = conn.execute(
+            """select cand_id from candidate c
+                where c.req_id = %s and c.stage = 'ranked'
+                  and not exists (select 1 from workflow_run w where w.workflow_id like 'hiring.reject.%%'
+                                    and w.subject_id = c.cand_id)
+                order by (c.ranking->>'rank')::int desc limit 1""",
+            (REQ,),
+        ).fetchone()
+    assert row is not None
+    cand = str(row["cand_id"])
+    body = {"reason": "Demo: below the bar on the must-have skills"}
+    first = client.post(f"/api/hiring/candidates/{cand}/reject", json=body, headers=tara)
+    assert first.status_code == 200, first.text
+    kernel.engine.run_until_idle()
+    twice = client.post(f"/api/hiring/candidates/{cand}/reject", json=body, headers=tara)
+    assert twice.status_code == 409
+    with _sys(kernel) as conn:
+        run = conn.execute(
+            "select run_id from workflow_run where workflow_id like 'hiring.reject.%%' and subject_id = %s and state in ('running','waiting','paused')",
+            (cand,),
+        ).fetchone()
+        assert run is not None
+        conn.execute(
+            "update step_run set state = 'skipped', ended_at = now() where run_id = %s and state in ('queued','waiting','human','claimed','paused')",
+            (run["run_id"],),
+        )
+        conn.execute(
+            "update human_task set status = 'cancelled' where run_id = %s and status = 'open'",
+            (run["run_id"],),
+        )
+        conn.execute(
+            "update workflow_run set state = 'cancelled', ended_at = now() where run_id = %s",
+            (run["run_id"],),
+        )
+    again = client.post(f"/api/hiring/candidates/{cand}/reject", json=body, headers=tara)
+    assert again.status_code == 200, again.text
+    kernel.engine.run_until_idle()
+    with _sys(kernel) as conn:
+        open_tasks = conn.execute(
+            "select count(*) as n from human_task where subject_id = %s and status = 'open' and decision_id = 'hiring.final'",
+            (cand,),
+        ).fetchone()["n"]
+    assert open_tasks == 1

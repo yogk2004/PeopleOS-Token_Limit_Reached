@@ -406,10 +406,27 @@ def request_rejection(
             raise HTTPException(404, "unknown candidate")
         if c["stage"] in ("rejected", "withdrawn", "hired"):
             raise HTTPException(409, f"the application is already {c['stage']}")
+        if conn.execute(
+            "select 1 from workflow_run where workflow_id like 'hiring.reject.%%' and subject_id = %s and state = any(%s)",
+            (cand_id, list(OPEN_RUN_STATES)),
+        ).fetchone():
+            raise HTTPException(409, "a rejection is already waiting for its decision")
+        earlier = conn.execute(
+            "select count(*) as n from workflow_run where workflow_id like 'hiring.reject.%%' and subject_id = %s",
+            (cand_id,),
+        ).fetchone()["n"]
+        # the engine derives the event id from the payload: the attempt number lets a request be
+        # made again after a cancelled run, while a double click still starts one run
         runs = k.engine.ingest_event(
             conn,
             "candidate.reject_requested",
-            {"cand_id": cand_id, "req_id": c["req_id"], "reason": reason, "subject_id": cand_id},
+            {
+                "cand_id": cand_id,
+                "req_id": c["req_id"],
+                "reason": reason,
+                "subject_id": cand_id,
+                "attempt": int(earlier) + 1,
+            },
             principal=p,
         )
     return {
