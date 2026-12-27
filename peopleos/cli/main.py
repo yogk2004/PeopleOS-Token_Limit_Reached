@@ -341,6 +341,7 @@ def _register_optional_groups() -> None:
         "peopleos.cli.new",
         "peopleos.cli.packs",
         "peopleos.cli.connectors",
+        "peopleos.cli.scenarios",
         "peopleos.cli.docs",
         "peopleos.cli.benchmark",
     ):
