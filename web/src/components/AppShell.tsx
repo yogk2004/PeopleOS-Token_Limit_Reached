@@ -1,11 +1,12 @@
 import { motion } from "motion/react";
 import { Activity, BookOpen, Briefcase, CalendarDays, DoorOpen, Eye, Inbox, LayoutDashboard, LogOut, MessageSquare, Moon, Palette, Power, ScrollText, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { useAuth } from "../lib/auth";
 import { cn } from "../lib/cn";
 import { useTheme } from "../lib/theme";
 import { Badge } from "./Badge";
+import { docsBase } from "./DocsLink";
 
 interface NavItem { to: string; label: string; icon: ReactNode; roles?: string[]; soon?: boolean }
 
@@ -51,6 +52,8 @@ export function ThemeToggle() {
 export function AppShell() {
   const { me, logout } = useAuth();
   const navigate = useNavigate();
+  const [docs, setDocs] = useState("/docs");
+  useEffect(() => { void docsBase().then(setDocs); }, []);
   const roles = new Set(me?.roles ?? []);
   const items = NAV.filter((n) => !n.roles || n.roles.some((r) => roles.has(r)));
   return (
@@ -72,7 +75,7 @@ export function AppShell() {
           ))}
         </nav>
         <div className="mt-auto flex flex-col gap-1 px-1">
-          <a href="/docs/INDEX.md" className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink" title="Opens the documentation index">
+          <a href={`${docs}/INDEX.md`} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink" title="Opens the documentation index">
             <BookOpen size={18} /> Docs
           </a>
           <div className="mt-2 rounded-md bg-surface-2 p-3 text-xs">
