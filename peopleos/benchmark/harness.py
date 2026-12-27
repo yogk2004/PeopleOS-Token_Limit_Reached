@@ -82,6 +82,9 @@ QUESTIONS = [
     "What is covered by the relocation policy?",
     "Can I take leave during notice period?",
 ]
+# a person acts on the same step at most this often per run; beyond it the harness leaves the
+# task open and reports the run as not completed instead of looping
+MAX_ACTIONS_PER_STEP = 3
 POLICIES = ["code_of_conduct", "it_acceptable_use", "posh_policy", "leave_policy"]
 
 
@@ -176,6 +179,8 @@ class Harness:
         self.started_at = datetime.now().astimezone()
         self.human_actions = 0
         self.timer_advances = 0
+        self._acted_on: dict[int, int] = {}  # step_run_id -> how often a person acted on it
+        self.stuck_steps = 0
 
     # ---- plumbing ----------------------------------------------------------------------------
     def _sys(self) -> Any:
@@ -409,11 +414,23 @@ class Harness:
                 ).fetchall()
             ]
         acted = 0
+        slowest = timedelta(0)
         for task in tasks:
             if not task.get("assignee_user_id"):
                 continue
+            step_run_id = int(task["step_run_id"] or 0)
+            if step_run_id and self._acted_on.get(step_run_id, 0) >= MAX_ACTIONS_PER_STEP:
+                # the same step keeps coming back to a person: leave it open and count the run
+                # as not completed rather than loop (an engine bug showed up exactly this way)
+                if self._acted_on[step_run_id] == MAX_ACTIONS_PER_STEP:
+                    self.stuck_steps += 1
+                    self._acted_on[step_run_id] += 1
+                    self.echo(f"  step_run {step_run_id} keeps asking a person; left open")
+                continue
             kind = self._touch_kind(task)
-            self.clock.advance(self.latency.get(kind, timedelta(hours=4)))
+            # the people work in parallel: the round takes as long as its slowest person, not
+            # the sum of everyone's response times
+            slowest = max(slowest, self.latency.get(kind, timedelta(hours=4)))
             try:
                 with self._sys() as conn:
                     approver = load_principal(conn, task["assignee_user_id"])
@@ -440,11 +457,23 @@ class Harness:
                         )
                 acted += 1
                 self.human_actions += 1
+                if step_run_id:
+                    self._acted_on[step_run_id] = self._acted_on.get(step_run_id, 0) + 1
             except Exception as exc:  # noqa: BLE001 - a refused action is data, not a crash
                 self.echo(
                     f"  task {task['task_id']} ({task['kind']}) not acted on: {str(exc)[:80]}"
                 )
+        if acted:
+            self.clock.advance(slowest)
         return acted
+
+    def _complaint_runs(self, complaint_id: str) -> list[str]:
+        with self._sys() as conn:
+            rows = conn.execute(
+                "select run_id from workflow_run where context -> 'event' ->> 'complaint_id' = %s",
+                (complaint_id,),
+            ).fetchall()
+        return [str(r["run_id"]) for r in rows]
 
     def _advance_timers(self) -> bool:
         ids = self._all_run_ids()
@@ -575,7 +604,7 @@ class Harness:
         self.echo(f"leave: {n} requests")
         cal = self.k.calendar
         today = self.clock.now().date()
-        for emp_id in subjects:
+        for i, emp_id in enumerate(subjects):
             p = self._principal(emp_id)
             roll = self.rng.random()
             if roll < 0.7:
@@ -593,7 +622,7 @@ class Harness:
             start: date = cal.next_working_day(today + timedelta(days=lead), inclusive=True)
             end: date = cal.add_working_days(start, days - 1) if days > 1 else start
             try:
-                r = mod.request_leave_for(self.k, p, emp_id, lt, start, end, "benchmark")
+                r = mod.request_leave_for(self.k, p, emp_id, lt, start, end, f"benchmark #{i + 1}")
                 self._note_started("leave", list(r["started_runs"]), emp_id)
             except Exception as exc:  # noqa: BLE001
                 self.echo(f"  leave for {emp_id} refused: {str(exc)[:60]}")
@@ -613,17 +642,30 @@ class Harness:
         # each wave finish before the next, so a repeat can hit the answer cache the way it
         # would in production. One wave is about a tenth of the batch.
         asked: list[str] = []
+        seen: set[tuple[str, str]] = set()
         wave = max(1, n // 10)
         for i, emp_id in enumerate(subjects):
             if asked and self.rng.random() < repeat_share:
                 q = self.rng.choice(asked)
             else:
                 q = self.rng.choice(bank)
+            if (emp_id, q) in seen:
+                # the same person asking the identical question again is a replay to the
+                # engine (idempotency), not a new request: pick a question they have not asked
+                fresh = [x for x in bank if (emp_id, x) not in seen]
+                if not fresh:
+                    continue
+                q = self.rng.choice(fresh)
+            seen.add((emp_id, q))
             asked.append(q)
             p = self._principal(emp_id)
             try:
                 r = mod.ask_question(self.k, p, q, "web", record_message=False)
-                self._note_started("helpdesk", list(r.get("started_runs") or []), emp_id)
+                if r.get("kind") == "complaint":
+                    # a complaint starts the id-only routing workflow instead of an answer
+                    self._note_started("helpdesk", self._complaint_runs(r["complaint_id"]), emp_id)
+                else:
+                    self._note_started("helpdesk", list(r.get("started_runs") or []), emp_id)
             except Exception as exc:  # noqa: BLE001
                 self.echo(f"  question for {emp_id} refused: {str(exc)[:60]}")
             if (i + 1) % wave == 0:
@@ -668,6 +710,8 @@ class Harness:
             "git_sha": git_sha(),
             "human_actions_played": self.human_actions,
             "timer_advances": self.timer_advances,
+            "stuck_steps_left_open": self.stuck_steps,
+            "clock_skew_days": round(self.clock.offset.total_seconds() / 86400, 2),
             "faults_injected": {
                 "connector": self._mock_fault_count() - mock_faults_before,
                 "model": sum(i.injected for i in self.injectors),
