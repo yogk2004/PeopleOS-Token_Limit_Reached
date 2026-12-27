@@ -172,17 +172,19 @@ rate is unknown, not better.
 
 ## Results so far
 
-Three runs were stored when this page was written (`peopleos benchmark list`, which prints start
-times in UTC; the JSON files carry the same instants in IST). All three ran on the `ram_4gb`
+Four runs were stored when this page was written (`peopleos benchmark list`, which prints start
+times in UTC; the JSON files carry the same instants in IST). All four ran on the `ram_4gb`
 profile with a 10 % fault rate and seed 42. The first is a tenth of the published size, the
-second a small live run, the third the published 200 / 150 / 500 / 500 configuration with the
-scripted provider.
+second a small live run, the third and fourth the published 200 / 150 / 500 / 500 configuration
+with the scripted provider: the third exposed three defects and the fourth is the same run after
+they were fixed.
 
 | Tag | Providers | Sizes (onb / exit / leave / help) | Faults injected | Duration | Started (IST) | Commit |
 |---|---|---|---|---|---|---|
 | `scripted-010-20261227` | scripted (`RoutingFakeProvider`) | 20 / 15 / 50 / 50 | 54 connector, 0 counted model (the fake failed 14 calls: 11 onboarding, 1 exit, 2 helpdesk) | 2 min 34 s (04:19:50 to 04:22:24) | 2026-12-27 04:19 | 3334c23 |
 | `live-small-20261227` | real: Ollama `qwen2.5:1.5b` with `gpt-oss-20b-groq` failover | 5 / 5 / 20 / 20 | 16 connector, 7 model | 2 min 51 s (05:30:41 to 05:33:31) | 2026-12-27 05:30 | f7c4e70 |
 | `scripted-full-20261227` | scripted (`RoutingFakeProvider`), zero token cost | 200 / 150 / 500 / 500 requested; 200 / 150 / 497 / 461 started | 536 connector, 0 counted model (the fake failed 67 calls: 44 onboarding, 18 exit, 5 helpdesk) | 68 min 55 s (06:09:20 to 07:18:15) | 2026-12-27 06:09 | 85951f0 |
+| `scripted-full-20261227b` | scripted (`RoutingFakeProvider`), zero token cost | 200 / 150 / 500 / 500 requested; 200 / 150 / 500 / 492 started, all completed | 536 connector, 0 counted model (the fake failed 81 calls: 67 onboarding, 14 exit) | 32 min 7 s (09:08:50 to 09:40:57) | 2026-12-27 09:08 | dd7f678 |
 
 **The live run was small on purpose.** Groq's free tier allows about 10 requests a minute on
 `gpt-oss-20b` (HTTP 429 was observed on 2026-12-27, see `config/models.yaml`), Gemini's free tier
@@ -244,14 +246,18 @@ fixed costs INR 0. Human actions played: 51,456; timer advances: 0. Tokens: 201,
 
 What the counts mean:
 
-* **Completed 159 / 200 onboarding and 148 / 150 exit.** The 41 onboarding and 2 exit journeys
-  that did not complete stopped at two-person approvals: the harness offered the same person as
-  both approvers, and the database's two-person rule (`approval_distinct_guard` in
-  `migrations/003_guards_and_rls.sql`) refused the second approval. That is a limitation of the
-  harness, which is being fixed, not a product defect; the guard did what it is there for. The
-  result file records the states, not the cause; the cause was read from the harness console,
-  which prints every refused action while the run is going. The onboarding escalation figure,
-  20.5 %, is 41 runs with an exception or outage task, the same number as the journeys left open.
+* **Completed 159 / 200 onboarding and 148 / 150 exit.** This run found three defects, all
+  fixed and tested afterwards (commits `11ba48a` in the kernel and `b9da258` in the harness; the
+  repeat is the next section). The 41 onboarding journeys were caught by a wait-step defect: a
+  timed-out wait that a person had marked "resolved" timed out again on resume and opened the same
+  exception task once per resolution (one journey collected 1,158 tasks), which is also why the
+  harness played 51,456 human actions. The 2 exit journeys stopped at a two-person acceptance:
+  SLA escalation had handed the task back to the Head of HR, who had already approved it as the
+  manager, and the database's two-person rule (`approval_distinct_guard` in
+  `migrations/003_guards_and_rls.sql`) refused the second signature, which is what the guard is
+  for; escalation now walks past anyone who already approved. The third defect was in the harness:
+  it advanced the shared clock by a person's response time for every task it played, not once per
+  round, so the simulated clock ran years ahead and every re-entered wait timed out at once.
 * **Started 497 / 500 leave and 461 / 500 helpdesk.** The harness asked for 500 of each; 497 and
   461 runs started (`run_ids` in the result file). The event inbox derives an event id from the
   event type and the payload (`ingest_event` in `peopleos/kernel/engine/executor.py`), so a request
@@ -278,6 +284,54 @@ What the counts mean:
   the delays played for every other journey open at the same time. The machine times are real
   wall-clock spans while the engine worked through the whole batch on one laptop.
 
+### `scripted-full-20261227b`, per family
+
+The same configuration, repeated after the fixes, on 2026-12-27 from 09:08:50 to 09:40:57 IST
+(32 minutes 7 seconds) at commit `dd7f678`. Scripted provider, zero token cost; the mocks injected
+536 connector faults; the fake failed 81 model calls (67 onboarding, 14 exit), each retried on
+the next model of the tier-1 chain. Every journey that started completed; the harness played
+2,156 human actions, jumped the clock to a waiting timer 10 times and left no step open.
+
+| Family | Requested | Started | Completed | INR median / mean / p95 | No back-office touch | No human touch | Escalated | Reserved | Model calls (failed) | Cache hits | Cycle time, machine median | Cycle time, simulated median |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| onboarding | 200 | 200 | 200 | 0.000006 / 0.0000050 / 0.000006 | 2.0 % (4 runs) | 0 % | 20.5 % (41 runs) | 0 % | 625 (67): 560 `qwen2.5-1.5b-local`, 56 `gpt-oss-20b-groq`, 9 `gemini-3.5-flash-lite` | 0 | 1,059 s | 71.1 days |
+| exit | 150 | 150 | 150 | 0.000002 / 0.0000018 / 0.000002 | 95.3 % | 0 % | 4.7 % (7 runs) | 100 % (150 runs) | 163 (14): 150 `qwen2.5-1.5b-local`, 12 `gpt-oss-20b-groq`, 1 `gemini-3.5-flash-lite` | 0 | 654 s | 61.0 days |
+| leave | 500 | 500 | 500 | 0 / 0 / 0 | 99.2 % | 82.2 % | 0.8 % (4 runs) | 2.0 % (10 runs) | 0 | 0 | 75 s | 1.0 day |
+| helpdesk | 500 | 492 | 492 | 0 / 0 / 0 | 100 % | 100 % | 0 % | 0 % | 0 | 465 | 5.4 s | 6.3 s |
+
+Monthly projection at 1,795 members: **INR 0.00 measured** (0.00018), **INR 0.04 at list price**,
+fixed costs INR 0. Tokens: 178,840 in, 19,267 out (the scripted provider's approximation).
+
+What the counts mean:
+
+* **Every journey completed.** 200 onboarding, 150 exit, 500 leave and 492 helpdesk runs ended
+  `completed`; the harness's new `stuck_steps_left_open` counter is 0.
+* **Started 492 / 500 helpdesk.** 465 questions started the answer workflow and 27 questions
+  were complaints (the screen in `packs/helpdesk/screen.py` routes them to the id-only complaint
+  workflow instead of an answer); both are counted. The 8 others were, by the seed, the same
+  person asking the same question as in an earlier run on this database, and the event inbox
+  treats an identical payload as a replay of the event it already holds (`duplicate_count` on
+  `helpdesk.question` rows rose from 2 to 10 during the run); no run starts for a replay, by
+  design. Leave started 500 / 500 because each request now carries its own note.
+* **Helpdesk made no model call.** The semantic cache (`semantic_cache`) already held every one
+  of the 40 distinct questions from the earlier runs on the same database, so all 465 questions
+  were served from it. On a fresh database the first occurrence of each question goes to the
+  model, as in the first full run (47 calls). The cache's embedding calls cost 0.001813 INR of
+  local compute, booked outside the per-run figure.
+* **Onboarding automation is unchanged** and the caveat below still applies: 196 of 200
+  journeys carried one HR review of the document verdict because scripted calls inherit the
+  1.5B model's calibration curve; the 4 that did not were verdicts retried on
+  `gemini-3.5-flash-lite`, which has no calibration samples yet. Escalation at 20.5 % is the 41
+  journeys in which a connector fault outlasted its retries and a person resolved the outage
+  task; the remaining 159 recovered on retry alone (192 steps retried in all).
+* **Exit's seven escalations** are `fnf_draft` steps whose payroll connector call failed past its
+  retries; a person resolved each exception and the run went on. Reserved stays at 100 %
+  because every acceptance is a reserved decision with two named approvers and step-up.
+* **Simulated cycle times are upper bounds.** The harness still has one clock for every journey
+  and now advances it once per round by the slowest person played (146 days of skew over the
+  run), so a journey's simulated span includes rounds spent on other journeys. The machine times
+  are real wall-clock spans while the engine worked through the whole batch on one laptop.
+
 ### Reading across the runs
 
 * Leave costs nothing in every run because rules in code decide it; no agent step exists in
@@ -288,11 +342,13 @@ What the counts mean:
 * Helpdesk's two rates are equal because the only human who ever touches a helpdesk run is a
   back-office person (a question the model could not answer with confidence). The rate climbs
   with volume because repeats hit the semantic cache: 31 hits in 50 questions (62 %), 12 in 20
-  live (75 %), 419 in 461 (100 %, every uncached question answered without a person).
+  live (75 %), 419 in 461 (100 %, every uncached question answered without a person), and 465 in
+  465 in the repeated full run, where the cache was already warm from the earlier runs.
 * The simulated cycle times are long because `human_latency` adds days for candidates and
   employees and the onboarding workflow itself waits up to P3D for documents, P7D for the policy
-  acknowledgement and P30D for the day-30 check-in. In the full run they are inflated further by
-  the shared harness clock, as explained above.
+  acknowledgement and P30D for the day-30 check-in. In the full runs they are inflated further by
+  the shared harness clock, as explained above; the repeated run's 71 days for onboarding is an
+  upper bound, not the span of one journey on its own.
 
 ## How to read the numbers honestly
 

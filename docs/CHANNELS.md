@@ -145,5 +145,10 @@ the audit are inherited. Nothing in the kernel changes; CI checks that.
   channel is recorded on the decision.
 * Rate limit of twenty messages a minute per person; identifiers masked before storage; complaint
   text never in chat history; adapters never log message bodies.
+* A channel can be paused from the Controls page (target type `channel`, id `slack`, `teams` or
+  `web`): chat checks the kill switch for that channel before anything is stored or understood
+  and answers only "This channel is paused: <reason>"; the other channels keep working
+  (`handle_message` in `packs/concierge/api.py`,
+  `tests/test_pack_concierge.py::test_a_paused_channel_answers_only_with_the_pause`).
 * Contract tests replay recorded payloads: `tests/test_channels.py`, fixtures in
   `tests/fixtures/channels/`.

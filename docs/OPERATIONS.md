@@ -92,7 +92,10 @@ task. The engine details are in [Failures, retries and timeouts](ARCHITECTURE.md
 The kill switch is a row in the `controls` table. `target_type` is `all` for everything, or `pack`,
 `workflow`, `agent`, `skill`, `connector` or `channel` for one target; `target_id` is `*` or the
 name. The PDP reads the table with a two-second cache (`CACHE_SECONDS` in
-`peopleos/kernel/controls.py`), so a pause takes effect within two seconds everywhere.
+`peopleos/kernel/controls.py`), so a pause takes effect within two seconds everywhere. The engine
+checks pack, workflow, skill, connector and agent targets before every step; chat checks the
+`channel` target before it stores or interprets a message, so a paused channel answers only with
+the pause and its reason.
 
 Who may use it (`config/governance.yaml`):
 
