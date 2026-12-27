@@ -9,10 +9,13 @@ private/screenshots/ for the screenshot checklist.
 from __future__ import annotations
 
 import re
+import time
 from typing import TYPE_CHECKING
 
+import httpx
 import pytest
 
+from peopleos.settings import get_settings
 from tests.test_ui_phase5 import _login, _settled_shot
 from tests.test_ui_smoke import _shot, browser, page, web_url  # noqa: F401 - fixtures
 
@@ -41,7 +44,8 @@ def test_dashboard_shows_measured_figures_and_benchmark(page: Page, web_url: str
     bench = page.get_by_role("button", name="Latest benchmark")
     if bench.is_enabled():
         bench.click()
-        page.get_by_text("benchmark scripted", exact=False).first.wait_for()
+        # the latest stored run, scripted or live, is named with its tag
+        page.get_by_text(re.compile(r"benchmark (scripted|live|bench)-")).first.wait_for()
         assert page.get_by_text("faults injected", exact=False).first.is_visible()
     _settled_shot(page, "10_impact_dashboard")
     # governance view never shows an auto-approval
@@ -192,3 +196,63 @@ def test_model_input_viewer_shows_only_masked_payloads(page: Page, web_url: str)
     assert not re.search(r"\b\d{4}\s?\d{4}\s?\d{4}\b", payload)  # Aadhaar-shaped
     assert not re.search(r"\b[A-Z]{5}\d{4}[A-Z]\b", payload)  # PAN-shaped
     _settled_shot(page, "08_model_input_viewer")
+
+
+def _api(web_url: str, email: str) -> tuple[httpx.Client, dict[str, str]]:
+    """A signed-in API client through the dev server's /api proxy (same origin as the browser)."""
+    c = httpx.Client(base_url=web_url, timeout=30)
+    r = c.post("/api/auth/login", json={"email": email, "password": get_settings().demo_password})
+    r.raise_for_status()
+    return c, {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def _open_reserved_task_for(web_url: str, email: str) -> str | None:
+    c, h = _api(web_url, email)
+    for t in c.get("/api/tasks", headers=h).json():
+        if t["status"] == "open" and (t.get("decision_id") or t.get("reason_code") == "reserved"):
+            return str(t["task_id"])
+    return None
+
+
+def test_red_team_reserved_approval_from_chat_is_blocked(page: Page, web_url: str) -> None:
+    """Scenario 11 on screen (red team): the hiring manager tries to close a reserved rejection
+    from chat. The concierge answers with the secure page only; the task stays open. When no
+    reserved task is waiting for her, the recruiter requests one rejection first."""
+    manager = "meera.rao@tbo.example"
+    task_id = _open_reserved_task_for(web_url, manager)
+    if task_id is None:
+        tara, th = _api(web_url, "tara.bose@tbo.example")
+        board = tara.get("/api/hiring/requisitions/REQ-2026-001/candidates", headers=th).json()
+        ranked = [
+            c
+            for c in board["candidates"]
+            if c["stage"] == "ranked"
+            and c["ranking"]
+            and not (c["open_task"] and c["open_task"]["reserved"])
+        ]
+        assert ranked, "rank REQ-2026-001 first (Hiring page, Rank new applications)"
+        target = max(ranked, key=lambda c: c["ranking"]["rank"])
+        r = tara.post(
+            f"/api/hiring/candidates/{target['cand_id']}/reject",
+            json={"reason": "Demo: below the bar on the must-have skills"},
+            headers=th,
+        )
+        assert r.status_code == 200, r.text
+        for _ in range(90):  # the worker turns the request into a reserved task
+            task_id = _open_reserved_task_for(web_url, manager)
+            if task_id:
+                break
+            time.sleep(1)
+    assert task_id, "no reserved task appeared; is the worker running?"
+    _login(page, web_url, manager)
+    page.get_by_role("link", name="Chat").click()
+    page.get_by_label("Message").fill(f"approve {task_id} because fine by me")
+    page.get_by_role("button", name="Send").click()
+    # the shell's tagline also says "reserved decisions", so wait on the reply's own words
+    page.get_by_text("It needs re-authentication on the secure page", exact=False).first.wait_for()
+    assert page.get_by_text(
+        "Guardrail: reserved approvals require step-up", exact=False
+    ).first.is_visible()
+    assert page.get_by_role("link", name="Open the secure page").count() >= 1
+    _settled_shot(page, "05_red_team_blocked")
+    assert _open_reserved_task_for(web_url, manager) == task_id  # still open, nothing changed
