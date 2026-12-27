@@ -1,0 +1,19 @@
+# keep secrets, private material and local build output out of every image
+.git
+.github
+.venv
+.env
+.env.*
+!.env.example
+.keys
+private
+models
+web/node_modules
+web/dist
+tests
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.log
