@@ -25,7 +25,9 @@ class RequestIn(BaseModel):
 
 
 @router.post("/__PACK__/request")
-def request(body: RequestIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)) -> dict[str, Any]:
+def request(
+    body: RequestIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+) -> dict[str, Any]:
     emp_id = body.emp_id or p.emp_id
     if not emp_id:
         raise HTTPException(400, "no employee record on this account")
@@ -59,10 +61,21 @@ def requests(p: Principal = Depends(human), k: Kernel = Depends(kernel)) -> dict
     with k.db.tx(ctx=p.to_db_context()) as conn:
         k.pdp.decide(
             conn,
-            PolicyRequest(p, action="read:runs", resource_type="workflow_run", purpose="my requests"),
+            PolicyRequest(
+                p, action="read:runs", resource_type="workflow_run", purpose="my requests"
+            ),
         )
         rows = conn.execute(
             "select run_id, state, started_at, ended_at from workflow_run where workflow_id = '__PACK__.request.v1' and subject_id = %s order by started_at desc limit 50",
             (p.emp_id,),
         ).fetchall()
-    return {"requests": [{**dict(r), "started_at": r["started_at"].isoformat(), "ended_at": r["ended_at"].isoformat() if r["ended_at"] else None} for r in rows]}
+    return {
+        "requests": [
+            {
+                **dict(r),
+                "started_at": r["started_at"].isoformat(),
+                "ended_at": r["ended_at"].isoformat() if r["ended_at"] else None,
+            }
+            for r in rows
+        ]
+    }
