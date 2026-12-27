@@ -7,4 +7,4 @@ description: >
   exception reserved for the leave policy owner. Sick leave beyond two days asks for a certificate.
 owner_role: hr_ops
 requires_kernel: ">=0.1"
-docs: docs/USER_GUIDE.md#leave
+docs: docs/USER_GUIDE.md#42-chat-as-ravi

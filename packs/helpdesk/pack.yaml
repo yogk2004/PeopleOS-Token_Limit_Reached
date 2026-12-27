@@ -8,4 +8,4 @@ description: >
   like a complaint is screened in code and routed to the Internal Committee without any model.
 owner_role: hr_ops
 requires_kernel: ">=0.1"
-docs: docs/USER_GUIDE.md#helpdesk
+docs: docs/USER_GUIDE.md#42-chat-as-ravi

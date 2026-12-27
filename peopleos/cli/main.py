@@ -1,14 +1,22 @@
 """`peopleos`: the one entry point for developers (no `make` needed).
 
-Groups:
+Groups (each `--help` lists its commands):
   up / down / doctor          local stack lifecycle and environment checks
   db migrate|status|reset     schema
   seed                        synthetic data
   company validate|generate   hierarchy and org files
   crypto rotate               key rotation
   audit verify                hash-chain verification
-  test                        run the test suite
-Later phases add: run, hardware, models, pack, new, connector, docs, benchmark, redteam.
+  test                        lint and the pytest suite
+  run                         api, worker, mocks, web, channels
+  hardware / models / rag     profiles, the model gateway, the handbook index
+  policies                    rules: list, golden tests, explain
+  channels                    identity links, outbox, replays
+  new / pack / connector      scaffolding and checks for extensions
+  scenarios                   the security scenarios with their tests
+  privacy                     DSAR export, requests, erasure, retention
+  docs                        link check and the private PDFs
+  benchmark                   run, show and list measured results
 """
 
 from __future__ import annotations

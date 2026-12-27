@@ -71,3 +71,23 @@ def test_the_docs_menu_in_the_app_shell_lists_existing_documents():
     missing = [f for f in files if not (ROOT / "docs" / f).exists()]
     assert not missing, f"Docs menu entries without a file: {missing}"
     assert "INDEX.md" in files and "USER_GUIDE.md" in files and "DEVELOPER_GUIDE.md" in files
+
+
+def test_every_pack_manifest_docs_link_resolves():
+    """`PackManifest.docs` is shown to people as the pack's documentation link, so the file and
+    the #anchor it names must exist (the docs checker scans Markdown, not manifests)."""
+    import yaml
+
+    manifests = sorted((ROOT / "packs").glob("*/pack.yaml"))
+    assert manifests
+    cache: dict[Path, set[str]] = {}
+    for manifest in manifests:
+        link = (yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}).get("docs") or ""
+        if not link:
+            continue
+        path_part, _, anchor = link.partition("#")
+        target = ROOT / path_part
+        assert target.is_file(), f"{manifest}: docs file {path_part} is missing"
+        if anchor:
+            slugs = cache.setdefault(target, headings_of(target))
+            assert anchor in slugs, f"{manifest}: no heading #{anchor} in {path_part}"

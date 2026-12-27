@@ -9,4 +9,4 @@ description: >
   deadline. Salary never enters the run context: amounts are computed in code and sent to payroll.
 owner_role: hr_ops
 requires_kernel: ">=0.1"
-docs: docs/USER_GUIDE.md#exit
+docs: docs/USER_GUIDE.md#45-exit
