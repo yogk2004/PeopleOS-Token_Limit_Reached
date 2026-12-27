@@ -10,6 +10,7 @@ deterministic scripted provider (zero model cost) and says so in the results.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import subprocess
@@ -279,8 +280,18 @@ class Harness:
             pw = hash_password(self.password)
             join = (self.clock.now().date() + timedelta(days=21)).isoformat()
             made: list[str] = []
+            # Six hex characters of the tag's hash: two runs with different tags never share an
+            # id, however alike the tags look (two tags ending in the same date did collide).
+            tag_key = hashlib.sha1(self.tag.encode("utf-8")).hexdigest()[:6].upper()
+            first = conn.execute(
+                "select 1 from person where person_id = %s", (f"BP{tag_key}0000",)
+            ).fetchone()
+            if first is not None:
+                raise RuntimeError(
+                    f"benchmark tag {self.tag!r} was already used on this database; pick a new --tag"
+                )
             for i in range(n):
-                suffix = f"{self.tag[-6:]}{i:04d}".upper()
+                suffix = f"{tag_key}{i:04d}"
                 emp_id = f"B{suffix}"
                 person_id = f"BP{suffix}"
                 email = f"bench.{suffix.lower()}@tbo.example"
