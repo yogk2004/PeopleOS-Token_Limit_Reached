@@ -56,7 +56,7 @@ roles:
     description: Head of HR
     inherits: [hr_ops]
     data_all: { P3: [read_masked, reveal_with_purpose] }
-    actions: [approve_when_named, approve_policy, kill_switch, edit_reserved_registry, view_all_audit]
+    actions: [approve_when_named, approve_policy, kill_switch, connector_kill_switch, edit_reserved_registry, view_all_audit]
   compliance:
     description: Compliance and legal
     inherits: [employee]

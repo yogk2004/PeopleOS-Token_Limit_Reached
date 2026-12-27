@@ -25,7 +25,7 @@ from peopleos.kernel.identity.auth import AuthError, consume_step_up
 from peopleos.kernel.notify import notify, preferred_channels
 from peopleos.kernel.pdp.pdp import PolicyDecision
 from peopleos.kernel.principal import Principal
-from peopleos.kernel.tasks.approvers import Approver, ApproverResolver
+from peopleos.kernel.tasks.approvers import Approver, ApproverResolver, NoApprover
 
 Listener = Callable[[psycopg.Connection[Any], dict[str, Any]], None]
 
@@ -317,15 +317,28 @@ class HumanTaskService:
                     (done, principal.user_id, reason, step_up_verified, task_id),
                 )
             else:
-                nxt = chain[done] if task["mode"] == "sequential" and done < len(chain) else None
+                nxt = None
+                if task["mode"] == "sequential":
+                    approved = self._approved_by(conn, task_id)
+                    nxt = self._next_in_chain(chain, done, approved)
+                    if nxt is None:
+                        # every name left in the chain has already approved (an escalation can
+                        # repeat a person): the remaining approval goes up the reporting line
+                        target = self._escalation_target(
+                            conn, task, ctx.get("sla", {}), exclude=approved
+                        )
+                        if target is not None:
+                            nxt = {**target.as_dict(), "escalated": True}
+                            chain.append(nxt)
                 conn.execute(
                     """update human_task set approvals_done = %s, chain_position = %s, assignee_user_id = %s, assignee_name = %s,
-                              sla_due = %s, updated_at = now() where task_id = %s""",
+                              chain = %s, sla_due = %s, updated_at = now() where task_id = %s""",
                     (
                         done,
                         done,
                         nxt["user_id"] if nxt else task["assignee_user_id"],
                         nxt["name"] if nxt else task["assignee_name"],
+                        _json(chain),
                         self.clock.after(parse_duration(ctx.get("sla", {}).get("remind", "PT24H"))),
                         task_id,
                     ),
@@ -481,6 +494,68 @@ class HumanTaskService:
         )
         return self.get(conn, task_id)
 
+    # ---- distinct people -------------------------------------------------------------------
+    @staticmethod
+    def _approved_by(conn: psycopg.Connection[Any], task_id: str) -> set[str]:
+        """Everyone who has recorded an approval on the task (the two-person rule's memory)."""
+        return {
+            str(r["approver_user_id"])
+            for r in conn.execute(
+                "select approver_user_id from approval where task_id = %s and decision = 'approved'",
+                (task_id,),
+            ).fetchall()
+        }
+
+    @staticmethod
+    def _next_in_chain(
+        chain: list[dict[str, Any]], done: int, approved: set[str]
+    ) -> dict[str, Any] | None:
+        """The next approver after `done` approvals: the first person in the chain, from the
+        current position round to the start, who has not approved yet. Nobody approves twice."""
+        for entry in chain[done:] + chain[:done]:
+            if entry["user_id"] not in approved:
+                return entry
+        return None
+
+    def _escalation_target(
+        self,
+        conn: psycopg.Connection[Any],
+        task: dict[str, Any],
+        sla: dict[str, Any],
+        *,
+        exclude: set[str],
+    ) -> Approver | None:
+        """The named human an overdue task goes to: the configured escalation role, walking up
+        that person's reporting line while the candidate is the approver who did not respond,
+        has already approved this task, or is its requester or subject. None when no distinct
+        human exists within four hops; the task then stays where it is and is reminded, never
+        approved."""
+        role = str(sla.get("escalate_to", "hr_head"))
+        # the person who did not respond is not an escalation target either
+        blocked = set(exclude) | {str(task["assignee_user_id"] or "")}
+        if not task.get("sod_exempt"):
+            blocked |= {
+                str(x) for x in (task.get("requester_user_id"), task.get("subject_user_id")) if x
+            }
+        try:
+            target: Approver | None = self.resolver.resolve(
+                conn,
+                [role],
+                subject_emp_id="",
+                subject_user_id=task["subject_user_id"] or "",
+                requester_user_id=task["requester_user_id"] or "",
+            )[0]
+        except NoApprover:
+            return None
+        hops = 0
+        while target is not None and target.user_id in blocked and hops < 4:
+            up = self.resolver.manager_of(conn, target.emp_id)
+            target = Approver(role, up.user_id, up.name, up.emp_id) if up else None
+            hops += 1
+        if target is None or target.user_id in blocked:
+            return None
+        return target
+
     # ---- reminders and escalation (never approve) ------------------------------------------
     def sweep(self, conn: psycopg.Connection[Any], now: datetime | None = None) -> dict[str, int]:
         now = now or self.clock.now()
@@ -501,14 +576,18 @@ class HumanTaskService:
                 created = created.replace(tzinfo=UTC)
             escalate_after = parse_duration(sla.get("escalate_after", "PT48H"))
             overdue = (now - created) >= self.clock.scaled(escalate_after)
+            target: Approver | None = None
             if overdue and not ctx.get("escalated"):
-                target = self.resolver.resolve(
-                    conn,
-                    [sla.get("escalate_to", "hr_head")],
-                    subject_emp_id="",
-                    subject_user_id=task["subject_user_id"] or "",
-                    requester_user_id=task["requester_user_id"] or "",
-                )[0]
+                # never to someone who already approved this task (two-person rule)
+                target = self._escalation_target(
+                    conn, task, sla, exclude=self._approved_by(conn, task["task_id"])
+                )
+                if target is None:
+                    ctx["escalation_skipped"] = {
+                        "at": now.isoformat(),
+                        "reason": "no distinct human beyond the current chain; reminded instead",
+                    }
+            if target is not None:
                 chain = (
                     task["chain"] if isinstance(task["chain"], list) else json.loads(task["chain"])
                 )
@@ -550,8 +629,12 @@ class HumanTaskService:
                 escalated += 1
             else:
                 conn.execute(
-                    "update human_task set reminders_sent = reminders_sent + 1, sla_due = %s, updated_at = now() where task_id = %s",
-                    (self.clock.after(parse_duration(sla.get("remind", "PT24H"))), task["task_id"]),
+                    "update human_task set reminders_sent = reminders_sent + 1, sla_due = %s, context = %s, updated_at = now() where task_id = %s",
+                    (
+                        self.clock.after(parse_duration(sla.get("remind", "PT24H"))),
+                        _json(ctx),
+                        task["task_id"],
+                    ),
                 )
                 if task["assignee_user_id"]:
                     notify(

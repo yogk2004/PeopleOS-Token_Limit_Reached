@@ -9,6 +9,7 @@ from peopleos.api.deps import human, kernel
 from peopleos.kernel.audit import AuditEvent, append
 from peopleos.kernel.bootstrap import Kernel
 from peopleos.kernel.controls import list_controls, set_control
+from peopleos.kernel.db import DbContext
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.principal import Principal
 
@@ -63,4 +64,10 @@ def set_controls(
             ),
         )
     k.kill_switch.invalidate()
-    return {"ok": True}
+    resumed = 0
+    if not body.paused:
+        # parked steps go back to the queue from the same step; anything still blocked by
+        # another switch parks again at dispatch
+        with k.db.tx(ctx=DbContext.system()) as conn:
+            resumed = k.engine.resume_all_paused(conn)
+    return {"ok": True, "resumed_runs": resumed}

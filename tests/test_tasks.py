@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from peopleos.kernel.db import DbContext
@@ -203,3 +205,100 @@ def test_inbox_lists_tasks_for_the_named_person_only(kernel, sysconn, people):
         (meera.user_id,),
     ).fetchone()
     assert notes is not None and "named reporting manager" in notes["body"]
+
+
+FAST_SLA = {"remind": "PT1H", "escalate_after": "PT2H", "escalate_to": "hr_head"}
+
+
+def test_escalation_never_lands_on_someone_who_already_approved(kernel, sysconn, people):
+    """Found by the full-size benchmark: the Head of HR approved first, the manager sat on the
+    task, and escalation handed it back to the Head of HR, whom the two-person trigger then
+    refused. Escalation now walks up the reporting line past anyone who already approved."""
+    ravi, meera, kavya, anand = (
+        people[x] for x in ("ravi.nair", "meera.rao", "kavya.iyer", "anand.krishnan")
+    )
+    task = kernel.tasks.create(
+        sysconn,
+        kind="approval",
+        title="Two people confirm the transfer",
+        chain_roles=["hr_head", "reporting_manager"],
+        subject_type="employee",
+        subject_id=ravi.emp_id,
+        subject_emp_id=ravi.emp_id,
+        subject_user_id=ravi.user_id,
+        sla=FAST_SLA,
+    )
+    assert [c["user_id"] for c in task["chain"]] == [kavya.user_id, meera.user_id]
+    t = kernel.tasks.decide(sysconn, task["task_id"], kavya, "approved", "fine by HR")
+    assert t["approvals_done"] == 1 and t["assignee_user_id"] == meera.user_id
+    time.sleep(0.05)  # PT2H on the fast test clock
+    swept = kernel.tasks.sweep(sysconn)
+    t = kernel.tasks.get(sysconn, task["task_id"])
+    assert swept["escalated"] >= 1 and t["status"] == "open" and t["approvals_done"] == 1
+    assert t["assignee_user_id"] == anand.user_id, "past the Head of HR, who already approved"
+    assert t["chain"][-1]["escalated"] is True and t["chain"][-1]["user_id"] == anand.user_id
+    assert t["context"]["escalated"]["to"] == anand.user_id
+    t = kernel.tasks.decide(sysconn, task["task_id"], anand, "approved", "agreed")
+    assert t["status"] == "approved" and t["approvals_done"] == 2
+    approvers = {
+        r["approver_user_id"]
+        for r in sysconn.execute(
+            "select approver_user_id from approval where task_id = %s", (task["task_id"],)
+        ).fetchall()
+    }
+    assert approvers == {kavya.user_id, anand.user_id}
+
+
+def test_next_approver_after_an_escalated_approval_is_a_distinct_person(kernel, sysconn, people):
+    """The manager does not respond, the task escalates to the Head of HR who is also second in
+    the chain. Her approval counts once; the second approval goes to the manager, not to her."""
+    ravi, meera, kavya = (people[x] for x in ("ravi.nair", "meera.rao", "kavya.iyer"))
+    task = kernel.tasks.create(
+        sysconn,
+        kind="approval",
+        title="Two people confirm the transfer",
+        chain_roles=["reporting_manager", "hr_head"],
+        subject_type="employee",
+        subject_id=ravi.emp_id,
+        subject_emp_id=ravi.emp_id,
+        subject_user_id=ravi.user_id,
+        sla=FAST_SLA,
+    )
+    assert [c["user_id"] for c in task["chain"]] == [meera.user_id, kavya.user_id]
+    time.sleep(0.05)
+    kernel.tasks.sweep(sysconn)
+    t = kernel.tasks.get(sysconn, task["task_id"])
+    assert t["assignee_user_id"] == kavya.user_id and len(t["chain"]) == 3
+    t = kernel.tasks.decide(sysconn, task["task_id"], kavya, "approved", "fine by HR")
+    assert t["status"] == "open" and t["approvals_done"] == 1
+    assert t["assignee_user_id"] == meera.user_id, "the only distinct person left in the chain"
+    with pytest.raises(PolicyDenied):
+        kernel.tasks.decide(sysconn, task["task_id"], kavya, "approved", "again")
+    t = kernel.tasks.decide(sysconn, task["task_id"], meera, "approved", "agreed")
+    assert t["status"] == "approved" and t["approvals_done"] == 2
+
+
+def test_escalation_with_no_distinct_human_reminds_instead(kernel, sysconn, people):
+    """When nobody distinct exists within four hops the task stays where it is and is reminded.
+    It is never approved for anyone."""
+    anand, kavya = people["anand.krishnan"], people["kavya.iyer"]
+    # the CEO is the subject, so the escalation role (Head of HR) is the only approver and her
+    # manager is the excluded subject
+    task = kernel.tasks.create(
+        sysconn,
+        kind="approval",
+        title="Confirm the CEO's address change",
+        chain_roles=["hr_head"],
+        subject_type="employee",
+        subject_id=anand.emp_id,
+        subject_emp_id=anand.emp_id,
+        subject_user_id=anand.user_id,
+        sla=FAST_SLA,
+    )
+    assert task["assignee_user_id"] == kavya.user_id
+    time.sleep(0.05)
+    swept = kernel.tasks.sweep(sysconn)
+    t = kernel.tasks.get(sysconn, task["task_id"])
+    assert swept["escalated"] == 0 and swept["reminded"] >= 1
+    assert t["status"] == "open" and t["assignee_user_id"] == kavya.user_id
+    assert "escalation_skipped" in t["context"] and "escalated" not in t["context"]

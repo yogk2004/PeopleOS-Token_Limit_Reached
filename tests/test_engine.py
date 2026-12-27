@@ -12,7 +12,7 @@ from peopleos.kernel.controls import set_control
 from peopleos.kernel.db import DbContext
 from peopleos.kernel.engine.executor import AgentResult
 from peopleos.kernel.errors import PolicyDenied
-from peopleos.kernel.identity.auth import AuthError, step_up
+from peopleos.kernel.identity.auth import AuthError, load_principal, step_up
 from peopleos.kernel.principal import Principal
 
 pytestmark = pytest.mark.db
@@ -353,6 +353,46 @@ def test_wait_timeout_opens_an_exception_task(kernel, people):
     st = _status(kernel, run_id)
     assert st.step("docs")["state"] == "human"
     assert any(t["kind"] == "exception" for t in _open_tasks(kernel, run_id))
+
+
+def test_resolving_a_timed_out_wait_moves_on_and_retry_rearms_it(kernel, people):
+    """Found by the full-size benchmark: a timed-out wait that a person had marked resolved
+    timed out again on resume and opened the same exception task once per resolution."""
+    suresh = people["suresh.iyengar"]
+    with _sys(kernel) as conn:
+        run_id = kernel.engine.start_run(
+            conn,
+            "demo.parallel_wait",
+            principal=Principal.system(),
+            subject_type="employee",
+            subject_id=suresh.emp_id,
+        )
+    kernel.engine.run_until_idle()
+    time.sleep(0.4)
+    kernel.engine.run_until_idle()
+    first = [t for t in _open_tasks(kernel, run_id) if t["kind"] == "exception"]
+    assert len(first) == 1 and first[0]["status"] == "open"
+    # "retry": the person gives the candidate more time, so the step waits again
+    with _sys(kernel) as conn:
+        owner = load_principal(conn, first[0]["assignee_user_id"])
+        kernel.tasks.resolve(conn, first[0]["task_id"], owner, "retry", "asked for more time")
+    kernel.engine.run_until_idle()
+    st = _status(kernel, run_id)
+    assert st.step("docs")["state"] == "waiting" and st.step("docs")["wait_until"] is not None
+    time.sleep(0.4)
+    kernel.engine.run_until_idle()
+    tasks = [t for t in _open_tasks(kernel, run_id) if t["kind"] == "exception"]
+    assert len(tasks) == 2 and tasks[1]["status"] == "open", "the second timeout asks once more"
+    # "resolved": the matter is handled, the run goes on; no third task, ever
+    with _sys(kernel) as conn:
+        owner = load_principal(conn, tasks[1]["assignee_user_id"])
+        kernel.tasks.resolve(conn, tasks[1]["task_id"], owner, "resolved", "documents came by post")
+    kernel.engine.run_until_idle()
+    st = _status(kernel, run_id)
+    assert st.state == "completed" and st.step("docs")["state"] == "done"
+    assert st.step("docs")["human_touch"] is True
+    after = [t for t in _open_tasks(kernel, run_id) if t["kind"] == "exception"]
+    assert len(after) == 2 and all(t["status"] == "resolved" for t in after)
 
 
 # ---- 6. agents: confidence gate ---------------------------------------------------------------

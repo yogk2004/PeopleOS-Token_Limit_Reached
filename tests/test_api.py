@@ -139,6 +139,43 @@ def test_controls_require_hr_head(client, kernel, settings):
         client.post("/api/controls", json={"paused": False, "reason": ""}, headers=kavya_h)
 
 
+def test_lifting_the_kill_switch_resumes_parked_runs_from_the_same_step(
+    client, kernel, settings, people
+):
+    kavya_h = _login(client, "kavya.iyer@tbo.example", settings)
+    pooja = people["pooja.desai"]
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        run_id = kernel.engine.start_run(
+            conn,
+            "demo.provision",
+            principal=Principal.system(),
+            subject_type="employee",
+            subject_id=pooja.emp_id,
+        )
+    try:
+        assert (
+            client.post(
+                "/api/controls", json={"paused": True, "reason": "drill"}, headers=kavya_h
+            ).status_code
+            == 200
+        )
+        kernel.engine.run_until_idle()
+        with kernel.db.tx(ctx=DbContext.system()) as conn:
+            st = kernel.engine.status(conn, run_id)
+        assert st.state == "paused"
+        parked = [s["step_id"] for s in st.steps if s["state"] == "paused"]
+        assert parked, "the first write step parks while everything is paused"
+        lifted = client.post("/api/controls", json={"paused": False, "reason": ""}, headers=kavya_h)
+        assert lifted.status_code == 200 and lifted.json()["resumed_runs"] >= 1
+        kernel.engine.run_until_idle()
+        with kernel.db.tx(ctx=DbContext.system()) as conn:
+            st = kernel.engine.status(conn, run_id)
+        assert st.state == "completed"
+        assert all(st.step(sid)["state"] == "done" for sid in parked), "same step, not a restart"
+    finally:
+        client.post("/api/controls", json={"paused": False, "reason": ""}, headers=kavya_h)
+
+
 def test_failure_shield_when_database_is_down(kernel, settings, monkeypatch):
     from peopleos.api.app import create_app
     from peopleos.kernel.errors import DatabaseUnavailable

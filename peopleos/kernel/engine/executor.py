@@ -1110,6 +1110,22 @@ class Engine:
                 touch_kind=touch,
             )
             return
+        if prior.get("manual"):
+            # A person closed the timeout from their inbox ("resolved": the pending matter is
+            # handled). The wait is over and the run goes on with what it has. Without this
+            # branch the step would time out again on resume and open the same exception task
+            # once per resolution, forever.
+            self._complete_step(
+                conn,
+                run,
+                wf,
+                sr,
+                step,
+                {**prior, "timed_out": True},
+                human_touch=True,
+                touch_kind="back_office",
+            )
+            return
         # timed out
         if step.on_timeout in (None, "continue"):
             self._complete_step(conn, run, wf, sr, step, {"timed_out": True})
@@ -1357,6 +1373,22 @@ class Engine:
         )
         return n
 
+    def resume_all_paused(self, conn: psycopg.Connection[Any]) -> int:
+        """Requeue every parked step after a control is lifted; returns the number of runs.
+
+        A step whose own target is still paused parks again at dispatch, so lifting one
+        switch never bypasses another. Called by the controls API after a successful lift."""
+        cur = conn.execute(
+            "update step_run set state = 'queued', available_at = now(), error = null where state = 'paused' returning run_id"
+        )
+        run_ids = sorted({str(r["run_id"]) for r in cur.fetchall()})
+        if run_ids:
+            conn.execute(
+                "update workflow_run set state = 'running', error = null, updated_at = now() where run_id = any(%s) and state = 'paused'",
+                (run_ids,),
+            )
+        return len(run_ids)
+
     def _deny(
         self,
         conn: psycopg.Connection[Any],
@@ -1522,8 +1554,11 @@ class Engine:
         prior = dict(sr["output"] or {})
         outcome = task.get("outcome")  # resolve() path
         if outcome == "retry":
+            # a wait step that timed out starts waiting again (the timed_out flag is cleared);
+            # any other step runs again from attempt 1
             conn.execute(
-                "update step_run set state = 'queued', available_at = now(), attempt = 1, error = null where step_run_id = %s",
+                """update step_run set state = 'queued', available_at = now(), attempt = 1, error = null,
+                          output = coalesce(output, '{}'::jsonb) - 'timed_out' where step_run_id = %s""",
                 (sr["step_run_id"],),
             )
         elif outcome == "resolved":
