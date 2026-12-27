@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { PageHeader } from "../components/AppShell";
 import { StateBadge } from "../components/Badge";
 import { Button } from "../components/Button";
@@ -45,6 +46,20 @@ export function InboxPage() {
   }, [filter]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // "/?task=<id>" (the secure-page link chat gives for a reserved decision) opens that task
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("task");
+  useEffect(() => {
+    if (!wanted) return;
+    let cancelled = false;
+    api<Task>(`/api/tasks/${wanted}`)
+      .then((t) => { if (!cancelled) setSelected(t); })
+      .catch((e) => { if (!cancelled) toast.error("Could not open that task", e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (!cancelled) setParams({}, { replace: true }); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
 
   const visible = useMemo(() => {
     if (!tasks) return [];

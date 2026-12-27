@@ -309,3 +309,34 @@ def test_task_ids_survive_inbound_masking(kernel):
     masked, _ = mask_keep_ids(text)
     assert "task_12345678abcd" in masked
     assert "123456789012" not in masked and "[LONG_DIGITS]" in masked
+
+
+def test_a_paused_channel_answers_only_with_the_pause(kernel, scripted, people):
+    """Controls page, target type "channel": a paused channel stores nothing and runs nothing;
+    another channel is unaffected (the kill switch is checked per target)."""
+    from peopleos.kernel.controls import set_control
+
+    api = kernel.registry.load_module("concierge", "api.py")
+    ravi = people["ravi.nair"]
+    with _sys(kernel) as conn:
+        set_control(conn, "channel", "slack", True, "Slack workspace under review", "test")
+    kernel.kill_switch.invalidate()
+    try:
+        with _sys(kernel) as conn:
+            before = conn.execute(
+                "select count(*) as n from chat_message where user_id = %s", (ravi.user_id,)
+            ).fetchone()["n"]
+        reply = api.handle_message(kernel, ravi, "leave balance", "slack")
+        assert reply.kind == "error" and "paused" in reply.text
+        assert "Slack workspace under review" in reply.text
+        with _sys(kernel) as conn:
+            after = conn.execute(
+                "select count(*) as n from chat_message where user_id = %s", (ravi.user_id,)
+            ).fetchone()["n"]
+        assert after == before, "nothing is stored for a paused channel"
+        web = api.handle_message(kernel, ravi, "leave balance", "web")
+        assert web.kind != "error" and "paused" not in web.text, "the web channel still answers"
+    finally:
+        with _sys(kernel) as conn:
+            set_control(conn, "channel", "slack", False, "", "test")
+        kernel.kill_switch.invalidate()

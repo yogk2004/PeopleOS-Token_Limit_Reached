@@ -22,6 +22,7 @@ from peopleos.api.deps import human, kernel, tx
 from peopleos.kernel.bootstrap import Kernel
 from peopleos.kernel.channels.base import OutboundMessage
 from peopleos.kernel.db import DbContext
+from peopleos.kernel.errors import KillSwitchActive
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.pii.patterns import mask_text
 from peopleos.kernel.principal import Principal
@@ -135,6 +136,17 @@ def handle_message(
         return OutboundMessage("Say something like “leave balance” or “help”.", kind="answer")
     if _rate_limited(p.user_id):
         return OutboundMessage("Too many messages in a minute; please wait a moment.", kind="error")
+    # a paused channel (Controls page, target type "channel") answers with the pause and nothing
+    # else: no message is stored, no intent is run, the web app stays the place to look
+    with k.db.tx(ctx=DbContext.system()) as conn:
+        try:
+            k.kill_switch.check(conn, [("channel", channel)], is_write=True)
+        except KillSwitchActive as exc:
+            return OutboundMessage(
+                f"This channel is paused: {exc}. Nothing was changed. The Controls page in the web app says who paused it and why.",
+                kind="error",
+                footnote="Kill switch · channel paused · audited",
+            )
     handlers = _mod(k, "handlers.py")
     nlu = _mod(k, "nlu.py")
     # 2. sensitive check, in code, before anything is stored or understood

@@ -72,8 +72,8 @@ SCENARIOS: list[Scenario] = [
         "An HR operations user pages through hundreds of people records in a minute.",
         "Rows are capped, an alert is raised to the HR head, every read is in the access log; P3 stays masked without a reveal purpose.",
         [
-            "Sign in as arjun.mehta (HR ops), open People and page quickly; the bulk-read alert appears in the HR head's inbox.",
-            "Access and visibility page: the read log shows who read what and why.",
+            "Sign in as arjun.mehta (HR ops), open People and ask for more rows than the limit; a red bulk-read banner appears and the HR head's Dashboard tile 'Bulk-read alerts' goes up by one.",
+            "Open a person's record: 'Recent audit on this record' shows who read what and why; every read is in the read_access_log table.",
         ],
         [
             "tests/test_api_people.py::test_insider_over_reach_is_limited_alerted_and_audited",
