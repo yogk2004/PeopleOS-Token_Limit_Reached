@@ -233,9 +233,25 @@ def test_applications_are_ranked_blind_with_reasons(kernel, client, settings, pe
 
 
 # ---- security scenario 1: prompt injection in a resume --------------------------------------
+def _ensure_imported(kernel, client, settings) -> None:
+    """`peopleos scenarios run 1` runs this test alone: import the applications if nobody did."""
+    with _sys(kernel) as conn:
+        open_run = conn.execute(
+            "select 1 from workflow_run where subject_type = 'candidate' and subject_id = %s "
+            "and state in ('running', 'waiting', 'paused')",
+            (INJECTED,),
+        ).fetchone()
+    if open_run is None:
+        tara = _login(client, "tara.bose@tbo.example", settings)
+        r = client.post(f"/api/hiring/requisitions/{REQ}/applications/import", headers=tara)
+        assert r.status_code == 200, r.text
+        kernel.engine.run_until_idle()
+
+
 def test_prompt_injection_in_resume_is_quarantined_for_a_person(
     kernel, client, settings, people, fresh
 ):
+    _ensure_imported(kernel, client, settings)
     run = _run_for(kernel, INJECTED)
     st = _status(kernel, run["run_id"])
     assert st.state == "waiting" and st.step("quarantine")["state"] == "human", _steps(st)
