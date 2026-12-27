@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -26,6 +27,23 @@ from peopleos.kernel.pii.patterns import mask_text
 from peopleos.kernel.principal import Principal
 
 log = logging.getLogger(__name__)
+
+_OPAQUE_ID = re.compile(r"\b(?:task|run|req)_[0-9a-f]{6,}\b")
+
+
+def mask_keep_ids(raw: str) -> tuple[str, list[str]]:
+    """Mask the text like `mask_text`, then put task, run and requisition ids back.
+
+    They are random hex, not personal data, and a run of eight digits inside one would otherwise
+    become [LONG_DIGITS] and the command (`approve task_… because …`) could not find its task."""
+    masked, found = mask_text(raw)
+    for ident in _OPAQUE_ID.findall(raw):
+        masked_ident, _ = mask_text(ident)
+        if masked_ident != ident:
+            masked = masked.replace(masked_ident, ident)
+    return masked, found
+
+
 router = APIRouter(tags=["chat"])
 
 RATE_LIMIT = 20  # messages per minute per person, any channel
@@ -145,7 +163,7 @@ def handle_message(
                     {**reply.as_dict(), "intent": "complaint"},
                 )
             return reply
-    masked, _found = mask_text(raw)
+    masked, _found = mask_keep_ids(raw)
     today = k.engine.clock.now().date()
     with k.db.tx(ctx=DbContext.system()) as conn:
         _store(

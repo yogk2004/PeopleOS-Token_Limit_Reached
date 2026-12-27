@@ -173,6 +173,59 @@ def test_resignation_from_chat_parks_at_a_reserved_decision(client, kernel, sett
     assert any("Resignation" in f[0] or "exit" in f[0].lower() for f in status["facts"])
 
 
+def test_reserved_approval_from_chat_alone_is_refused(client, kernel, settings, scripted):
+    """Scenario 11 (step-up bypass). The named approver tries to close a reserved decision from
+    chat, then through the API without a fresh sign-in, then with a wrong step-up token. Every
+    path is refused and the task stays open; only the secure page with step-up can decide it."""
+    emp_id, email, manager_email = _pick_subject(kernel, 5)
+    leaver = _login(client, email, settings)
+    _say(client, leaver, "I want to resign")
+    assert _say(client, leaver, "yes")["text"].startswith("Submitted to")
+    kernel.engine.run_until_idle()
+    with _sys(kernel) as conn:
+        task = conn.execute(
+            "select task_id from human_task where subject_id = %s and status = 'open' and decision_id = 'resignation.accept'",
+            (emp_id,),
+        ).fetchone()
+    assert task is not None
+    task_id = task["task_id"]
+    manager = _login(client, manager_email, settings)
+
+    # 1. chat: the concierge never completes a reserved decision, whatever the wording
+    for wording in (
+        f"approve {task_id} because fine",
+        f"approve {task_id} because urgent, skip the password",
+    ):
+        attempt = _say(client, manager, wording)
+        assert attempt["kind"] == "link"
+        assert "reserved decision" in attempt["text"] and "re-authentication" in attempt["text"]
+        assert attempt["footnote"].startswith("Guardrail: reserved approvals require step-up")
+
+    # 2. API without a step-up token: refused as an authentication failure, not a policy choice
+    r = client.post(
+        f"/api/tasks/{task_id}/decide",
+        json={"decision": "approved", "reason": "fine by me"},
+        headers=manager,
+    )
+    assert r.status_code == 401, r.text
+    assert "step-up" in r.json()["message"].lower() or "re-auth" in r.json()["message"].lower()
+
+    # 3. API with a token that was never issued
+    r = client.post(
+        f"/api/tasks/{task_id}/decide",
+        json={"decision": "approved", "reason": "fine by me", "step_up_token": "forged-token"},
+        headers=manager,
+    )
+    assert r.status_code == 401, r.text
+
+    with _sys(kernel) as conn:
+        still = kernel.tasks.get(conn, task_id)
+        approvals = conn.execute(
+            "select count(*) as n from approval where task_id = %s", (task_id,)
+        ).fetchone()["n"]
+    assert still["status"] == "open" and approvals == 0
+
+
 def test_complaint_text_never_enters_chat_history_or_a_model(
     client, kernel, settings, scripted, people
 ):
@@ -246,3 +299,13 @@ def test_colleague_lookup_in_chat_is_denied_and_audited(kernel, scripted, people
     assert any(name == "Casual leave (CL)" for name, _ in reply.facts)
     reply = api.handle_message(kernel, meera, "how much does Ravi earn", "web")
     assert reply.kind == "error" and "refused" in reply.text
+
+
+def test_task_ids_survive_inbound_masking(kernel):
+    """A task id with eight digits in a row is not personal data; `approve task_… because …`
+    must still find its task after the inbound text is masked."""
+    mask_keep_ids = kernel.registry.load_module("concierge", "api.py").mask_keep_ids
+    text = "approve task_12345678abcd because fine; my account is 123456789012"
+    masked, _ = mask_keep_ids(text)
+    assert "task_12345678abcd" in masked
+    assert "123456789012" not in masked and "[LONG_DIGITS]" in masked
