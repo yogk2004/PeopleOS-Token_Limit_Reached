@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -305,6 +308,15 @@ def build_pdf(md_path: Path, pdf_path: Path, warnings: list[str]) -> None:
         browser.close()
 
 
+def _open_with_default_app(path: Path) -> None:
+    """Open a file with the desktop's default application on Windows, macOS or Linux."""
+    if sys.platform == "win32":
+        os.startfile(path)
+        return
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    subprocess.run([opener, str(path)], check=False)
+
+
 @docs_app.command("build-private")
 def build_private(
     only: list[str] = typer.Option(None, "--only", help="guide name(s), e.g. DEMO_SCRIPT"),
@@ -330,10 +342,8 @@ def build_private(
     for w in warnings:
         console.print(f"[yellow]warning[/yellow] {w}")
     if open_after:
-        import os
-
         for pdf in built:
-            os.startfile(pdf)  # Windows only, by design for the demo laptop
+            _open_with_default_app(pdf)
 
 
 def register(app: typer.Typer) -> None:
