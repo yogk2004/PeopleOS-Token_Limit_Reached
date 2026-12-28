@@ -26,11 +26,9 @@ HR work is a long chain of small, rule-bound steps across many systems, and most
 
 Channels: web chat and pages, Slack (Socket Mode, no public URL) and Microsoft Teams, all through the same concierge pack and the same policies.
 
-Screenshot pending: `docs/screenshots/02-employee-chat.png`
-<!-- ![An employee asks for leave in chat; the concierge answers with the balance and asks for confirmation](docs/screenshots/02-employee-chat.png) -->
+![An employee asks for leave in chat; the concierge answers with the balance and asks for confirmation](docs/screenshots/06_chat_confirm_short.png)
 
-Screenshot pending: `docs/screenshots/03-onboarding-timeline.png`
-<!-- ![A joiner's onboarding timeline: what the agents did, what waits for a human](docs/screenshots/03-onboarding-timeline.png) -->
+![A joiner's onboarding timeline: what the agents did, what waits for a human](docs/screenshots/03_onboarding_timeline.png)
 
 ## Architecture
 
@@ -320,8 +318,7 @@ uv run peopleos run web         # http://127.0.0.1:5173 (runs npm ci the first t
 
 Every port binds to 127.0.0.1. Secrets live in `.env` only (`.env.example` lists them). The full walk-through, reset and recovery steps are in the [Developer guide](docs/DEVELOPER_GUIDE.md).
 
-Screenshot pending: `docs/screenshots/01-login.png`
-<!-- ![Sign-in page](docs/screenshots/01-login.png) -->
+![Sign-in page](docs/screenshots/01_login.png)
 
 ## Demo accounts
 
@@ -374,8 +371,7 @@ An earlier full-size run (`scripted-full-20261227`) left 43 journeys open and ex
 
 Fixed monthly costs (hosting, GPU, provider plans) are inputs in `config/benchmark.yaml` and stand at INR 0 because the demo runs on a laptop; the dashboard says so next to the figure.
 
-Screenshot pending: `docs/screenshots/10-impact-dashboard.png`
-<!-- ![Impact dashboard: measured cost per workflow, automation rates, projection at 1,795 members](docs/screenshots/10-impact-dashboard.png) -->
+![Impact dashboard: measured cost per workflow, automation rates, projection at 1,795 members](docs/screenshots/10_impact_dashboard_short.png)
 
 ## Guardrails and how they are enforced
 
@@ -391,23 +387,17 @@ Screenshot pending: `docs/screenshots/10-impact-dashboard.png`
 
 The eleven security scenarios of the brief (prompt injection in a resume, an agent trying to approve, insider bulk reads, forged step-up, and so on) are listed by `uv run peopleos scenarios list` and run by `uv run peopleos scenarios run --all`. Details: [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md), [docs/RISKS.md](docs/RISKS.md).
 
-Screenshot pending: `docs/screenshots/04-approver-inbox.png`
-<!-- ![The approver's inbox: a reserved decision waits for a named human with step-up](docs/screenshots/04-approver-inbox.png) -->
+![The approver's inbox: a reserved decision waits for a named human with step-up](docs/screenshots/04_approver_inbox.png)
 
-Screenshot pending: `docs/screenshots/05-red-team-blocked.png`
-<!-- ![A manager tries to approve a reserved decision from chat and is sent to the secure page](docs/screenshots/05-red-team-blocked.png) -->
+![A manager tries to approve a reserved decision from chat and is sent to the secure page](docs/screenshots/05_red_team_blocked_short.png)
 
-Screenshot pending: `docs/screenshots/07-kill-switch.png`
-<!-- ![Controls page: the platform paused with a reason, writes fail closed](docs/screenshots/07-kill-switch.png) -->
+![Controls page: the platform paused with a reason, writes fail closed](docs/screenshots/07_kill_switch.png)
 
-Screenshot pending: `docs/screenshots/08-model-input-viewer.png`
-<!-- ![Model inputs: exactly what a model saw, with the fields dropped and why](docs/screenshots/08-model-input-viewer.png) -->
+![Model inputs: exactly what a model saw (the masked payload, the fields sent and any dropped, with the reason)](docs/screenshots/08_model_input_viewer_short.png)
 
-Screenshot pending: `docs/screenshots/09-access-visibility.png`
-<!-- ![Access and visibility: roles by data classes, lifecycle states and the reserved registry](docs/screenshots/09-access-visibility.png) -->
+![Access and visibility: roles by data classes, lifecycle states and the reserved registry](docs/screenshots/09_access_visibility_short.png)
 
-Screenshot pending: `docs/screenshots/06-policy-editor.png`
-<!-- ![Policy editor: a draft checked against golden tests, waiting for two approvers](docs/screenshots/06-policy-editor.png) -->
+![Policy editor: a draft checked against golden tests, waiting for two approvers](docs/screenshots/06_policy_editor.png)
 
 ## Extending
 
@@ -421,8 +411,7 @@ The kernel is frozen; everything a company changes is an extension point and a c
 - **Model or provider**: `config/models.yaml` and `config/hardware_profiles.yaml`; thin httpx adapters, no framework. [docs/MODELS.md](docs/MODELS.md).
 - **Hierarchy and people**: `companies/tbo/org.yaml`, regenerated with `uv run peopleos company generate`.
 
-Screenshot pending: `docs/screenshots/11-hiring-ranking.png`
-<!-- ![Hiring board: blind ranking with criteria, weights and evidence; rejection is reserved](docs/screenshots/11-hiring-ranking.png) -->
+![Hiring board: blind ranking with criteria, weights and evidence; rejection is reserved](docs/screenshots/11_hiring_ranking.png)
 
 ## Repository layout
 
