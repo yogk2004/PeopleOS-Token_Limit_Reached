@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
+import yaml
 from starlette.testclient import TestClient
 
 from peopleos.kernel.db import DbContext
@@ -50,9 +52,20 @@ def _open_tasks(kernel, run_id):
         ]
 
 
+def _holidays() -> set[date]:
+    path = Path(__file__).resolve().parent.parent / "companies" / "tbo" / "holidays.yaml"
+    return {h["date"] for h in yaml.safe_load(path.read_text(encoding="utf-8"))["holidays"]}
+
+
 def _next_monday(d: date, weeks_ahead: int) -> date:
+    """A Monday about `weeks_ahead` weeks out whose Monday-to-Friday has no public holiday,
+    so working-day counts do not depend on the date the suite runs."""
     base = d + timedelta(days=7 * weeks_ahead)
-    return base + timedelta(days=(7 - base.weekday()) % 7 or 7)
+    monday = base + timedelta(days=(7 - base.weekday()) % 7 or 7)
+    holidays = _holidays()
+    while any(monday + timedelta(days=i) in holidays for i in range(5)):
+        monday += timedelta(days=7)
+    return monday
 
 
 def _request(client, headers, leave_type, start: date, days: int, reason="family"):
