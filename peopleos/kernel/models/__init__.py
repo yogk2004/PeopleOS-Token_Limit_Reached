@@ -1,8 +1,9 @@
 """Model gateway: configuration, provider adapters, PII egress, cost meter, calibration.
 
 Nothing in the kernel calls a model directly; everything goes through `ModelGateway.complete`,
-which filters what the model may see, picks the cheapest model that works, fails over, records
-the cost and logs the exact masked payload.
+which filters what the model may see, asks the router for the cheapest capable model on this
+machine, escalates only on a weak answer, fails over on errors, records the cost of every attempt
+and logs the exact masked payload with the routing decision.
 """
 
 from peopleos.kernel.models.config import (
@@ -25,9 +26,22 @@ from peopleos.kernel.models.providers import (
     ProviderError,
     build_providers,
 )
+from peopleos.kernel.models.router import (
+    Candidate,
+    Capacity,
+    ComplexityResult,
+    ComplexityScorer,
+    Plan,
+    Quality,
+    Router,
+)
 
 __all__ = [
+    "Candidate",
+    "Capacity",
     "ChatMessage",
+    "ComplexityResult",
+    "ComplexityScorer",
     "EgressFilter",
     "EgressResult",
     "EgressViolation",
@@ -40,8 +54,11 @@ __all__ = [
     "ModelRequest",
     "ModelResponse",
     "ModelsConfig",
+    "Plan",
     "ProviderConfig",
     "ProviderError",
+    "Quality",
+    "Router",
     "TierConfig",
     "TokenVault",
     "build_gateway",

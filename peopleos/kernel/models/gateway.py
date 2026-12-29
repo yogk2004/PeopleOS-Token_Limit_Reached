@@ -1,10 +1,13 @@
 """The model gateway: the one way the kernel talks to a model.
 
 `complete()` does, in order: refuse in rules-only mode; filter the payload through the PII egress
-(fail closed); resolve the tier's model chain for the current hardware profile; skip models that
-are disabled, not allowed for the data classes, outside the production region allow-list or over
-budget; call the first eligible model and fail over on any provider error; record one
-`cost_ledger` row per attempt; and write the exact masked payload to `model_payload_log`.
+(fail closed); ask the router for a plan (complexity score, candidate pool built from the latest
+hardware measurement, cheapest capable model first); call the candidates in that order, failing
+over on provider errors and escalating to the next-cheapest more capable model only when an
+answer misses the tier's confidence gate, is not JSON or is a refusal; stop at the escalation and
+failover limits or when the run or daily budget is reached, so the caller routes the step to a
+named human; record one `cost_ledger` row per attempt; and write the exact masked payload plus
+the routing decision to `model_payload_log` for every model that saw it.
 """
 
 from __future__ import annotations
@@ -45,22 +48,32 @@ from peopleos.kernel.models.providers import (
     ProviderError,
     build_providers,
 )
+from peopleos.kernel.models.router import (
+    DEFAULT_CLASSES,
+    Candidate,
+    Capacity,
+    Plan,
+    Router,
+    looks_like_refusal,
+)
 from peopleos.kernel.pdp.governance import Governance
 from peopleos.settings import Settings, get_settings
 
 log = get_logger(__name__)
 RULES_ONLY_KEY = "models:rules_only"
-DEFAULT_CLASSES = ("P0", "P1", "P2")
 
 
 @dataclass
 class Attempt:
     model_key: str
     provider: str
-    outcome: str  # ok | error | skipped
+    outcome: str  # ok | low_confidence | invalid | refusal | error | skipped
     detail: str = ""
     latency_ms: int | None = None
     ledger_id: int | None = None
+    confidence: float | None = None
+    cost_inr: float = 0.0
+    reason: str = ""  # why this model was tried: cheapest capable, escalation, failover
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -69,7 +82,22 @@ class Attempt:
             "outcome": self.outcome,
             "detail": self.detail[:200],
             "latency_ms": self.latency_ms,
+            "confidence": self.confidence,
+            "cost_inr": round(self.cost_inr, 6),
+            "reason": self.reason,
         }
+
+
+@dataclass
+class _Answer:
+    candidate: Candidate
+    response: ModelResponse
+    parsed: dict[str, Any] | None
+    confidence: float
+    calibrated: bool
+    priced: Priced
+    attempt: Attempt
+    payload_log_id: int | None = None
 
 
 @dataclass
@@ -86,15 +114,22 @@ class GatewayCall:
     tokens_in: int
     tokens_out: int
     latency_ms: int
-    cost_inr: float
+    cost_inr: float  # everything this call cost, escalation attempts included
     list_cost_inr: float
     payload_log_id: int | None
     egress: EgressResult
     attempts: list[Attempt] = field(default_factory=list)
+    confidence: float = 0.0  # calibrated confidence of the answer returned
+    calibrated: bool = False
+    gate: float = 0.0
+    gate_met: bool = False
+    chosen_cost_inr: float = 0.0
+    escalations: int = 0
+    routing: dict[str, Any] = field(default_factory=dict)
 
     @property
     def failovers(self) -> int:
-        return sum(1 for a in self.attempts if a.outcome != "ok")
+        return sum(1 for a in self.attempts if a.outcome == "error")
 
 
 def provider_env(settings: Settings) -> dict[str, str]:
@@ -128,6 +163,7 @@ class ModelGateway:
         cost_meter: CostMeter | None = None,
         calibrator: Calibrator | None = None,
         egress: EgressFilter | None = None,
+        capacity: Capacity | None = None,
     ) -> None:
         self.config = config
         self.profiles = profiles
@@ -143,6 +179,10 @@ class ModelGateway:
         )
         vault = TokenVault(settings.secret_key, config.egress.vault_ttl, envelope)
         self.egress = egress or EgressFilter(config.egress, governance, vault)
+        self.router = Router(
+            config, providers, lambda: self.settings, self.cost, profile=self.profile
+        )
+        self.router.refresh(capacity=capacity)  # live look now; build_kernel re-reads from the DB
         self._rules_only_cache: tuple[float, bool] | None = None
         self._cooldown: dict[
             str, float
@@ -151,6 +191,15 @@ class ModelGateway:
     @property
     def profile(self) -> HardwareProfile:
         return self.profiles.get(self.profile_key)
+
+    # ---- pool -------------------------------------------------------------------------------------
+    def refresh_pool(
+        self, conn: psycopg.Connection[Any] | None = None, *, capacity: Capacity | None = None
+    ) -> Capacity:
+        """Rebuild the candidate pool from the latest hardware measurement (or an injected one)
+        and reload measured quality and latency. Called at API and worker start, after every
+        hardware check (picked up within 30 s), and by tests."""
+        return self.router.refresh(conn, capacity=capacity)
 
     # ---- rules-only switch ----------------------------------------------------------------------
     def rules_only(self, conn: psycopg.Connection[Any]) -> bool:
@@ -190,9 +239,6 @@ class ModelGateway:
         )
 
     # ---- resolution ---------------------------------------------------------------------------
-    def chain(self, tier: str) -> list[ModelConfig]:
-        return self.config.resolve_tier(tier, self.profile)
-
     def eligibility(
         self,
         model: ModelConfig,
@@ -200,28 +246,63 @@ class ModelGateway:
         *,
         hosted_list_today: float | None = None,
     ) -> str | None:
-        """None when the model may be used now; otherwise the reason it is skipped."""
-        provider = self.config.provider_of(model)
-        if not model.enabled:
-            return "disabled in config/models.yaml"
-        if model.provider not in self.providers:
-            return f"provider {model.provider!r} is not configured"
-        missing = sorted(set(data_classes) - set(model.allowed_data_classes))
+        """None when the model may be used now; otherwise the reason it is left out."""
+        excluded, _note = self.router.exclusion(model, hosted_list_today=hosted_list_today)
+        if excluded:
+            return excluded
+        return self._call_time_skip(model, set(data_classes))
+
+    def _call_time_skip(self, model: ModelConfig, classes: set[str]) -> str | None:
+        missing = sorted(classes - set(model.allowed_data_classes))
         if missing:
             return f"data classes {missing} are not allowed for this model"
-        if self.settings.is_production:
-            allow = self.config.egress.region_allow_production
-            if provider.hosting.region not in allow:
-                return f"hosted in {provider.hosting.region}; production allows only {allow}"
-            if not provider.hosting.production_ok:
-                return "provider is not marked production_ok"
-        budget = self.config.budgets.daily_hosted_budget_inr
-        if not provider.is_local and hosted_list_today is not None and hosted_list_today >= budget:
-            return f"daily hosted budget reached ({hosted_list_today:.2f} >= {budget:.2f} INR list)"
         remaining = self.rate_limited_for(model.provider)
         if remaining > 0:
             return f"rate-limited by the provider; cooling down for {remaining:.0f}s"
         return None
+
+    def plan(
+        self,
+        *,
+        tier: str,
+        task_class: str = "simple",
+        text: str = "",
+        payload: Any = None,
+        json_schema: dict[str, Any] | None = None,
+        tokens_in: int = 200,
+        tokens_out: int | None = None,
+        prior_failures: int = 0,
+        hosted_list_today: float | None = None,
+        preference: str | None = None,
+        only_models: Iterable[str] | None = None,
+    ) -> Plan:
+        """A dry run of the routing decision: no model is called, nothing is written."""
+        tier_cfg = self.config.tier(tier)
+        if tier_cfg.allowed_task_classes and task_class not in tier_cfg.allowed_task_classes:
+            raise ConfigError(
+                f"tier {tier} serves task classes {tier_cfg.allowed_task_classes}, not {task_class!r}"
+            )
+        return self.router.plan(
+            tier=tier,
+            task_class=task_class,
+            text=text,
+            payload=payload,
+            json_schema=json_schema,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out or self.config.budgets.per_call_max_tokens_hard_cap // 2,
+            prior_failures=prior_failures,
+            hosted_list_today=hosted_list_today,
+            preference=preference,
+            only_models=only_models,
+        )
+
+    def route_preview(self, tier: str, task_class: str | None = None) -> list[str]:
+        """Model keys in the order the router would try them for a typical call on this tier."""
+        tier_cfg = self.config.tier(tier)
+        tc = task_class or (
+            tier_cfg.allowed_task_classes[0] if tier_cfg.allowed_task_classes else "simple"
+        )
+        return [c.key for c in self.plan(tier=tier, task_class=tc).order]
 
     def rate_limited_for(self, provider: str) -> float:
         """Seconds left in a provider's cooldown after an HTTP 429 (0 when it may be called)."""
@@ -259,6 +340,10 @@ class ModelGateway:
         task_class: str = "simple",
         subject_names: Iterable[str] = (),
         workflow_id: str = "",
+        calibration_task: str = "",
+        prior_failures: int = 0,
+        preference: str | None = None,
+        only_models: Iterable[str] | None = None,
     ) -> GatewayCall:
         if self.rules_only(conn):
             raise ModelUnavailable(
@@ -269,6 +354,7 @@ class ModelGateway:
             raise ConfigError(
                 f"tier {tier} serves task classes {tier_cfg.allowed_task_classes}, not {task_class!r}"
             )
+        self.router.maybe_refresh(conn)
         classes = set(data_classes)
         egress = self.egress.prepare(
             conn,
@@ -281,23 +367,69 @@ class ModelGateway:
         messages = [ChatMessage("system", system), ChatMessage("user", egress.text)]
         est_in = (len(system) + len(egress.text)) // 4 + 16
         hard_cap = self.config.budgets.per_call_max_tokens_hard_cap
-        chain = self.chain(tier)
+        est_out = min(max_tokens or hard_cap // 2, hard_cap)
         spent = self.cost.run_total(conn, run_id) if run_id and budget_inr is not None else 0.0
         hosted_today = self.cost.hosted_list_cost_today(conn)
         if not workflow_id and run_id:
             workflow_id = self._workflow_of(conn, run_id)
         pack = workflow_id.split(".")[0] if workflow_id else ""
+        plan = self.router.plan(
+            tier=tier,
+            task_class=task_class,
+            text=egress.text,
+            payload=egress.payload,
+            json_schema=json_schema,
+            tokens_in=est_in,
+            tokens_out=est_out,
+            prior_failures=prior_failures,
+            hosted_list_today=hosted_today,
+            preference=preference,
+            only_models=only_models,
+        )
+        routing = self.config.routing
+        gate = plan.gate
+        cal_task = calibration_task or purpose
+        # The gate applies when the caller asked for a confidence (no schema, or a schema with the
+        # field) or when the model volunteers one; a schema without it is accepted on valid JSON.
+        wants_confidence = json_schema is None or "confidence" in (
+            json_schema.get("properties") or {}
+        )
         attempts: list[Attempt] = []
-        for model in chain:
-            provider_cfg = self.config.provider_of(model)
-            reason = self.eligibility(model, classes, hosted_list_today=hosted_today)
-            if reason:
-                attempts.append(Attempt(model.key, model.provider, "skipped", reason))
+        answers: list[_Answer] = []
+        errors = 0
+        budget_blocked = False
+        for cand in plan.order:
+            model = cand.model
+            provider_cfg = cand.provider
+            if answers and len(answers) > routing.max_escalations:
+                break
+            if errors > routing.max_failovers:
+                break
+            skip = self._call_time_skip(model, classes)
+            if skip:
+                attempts.append(Attempt(model.key, model.provider, "skipped", skip))
+                continue
+            if (
+                answers
+                and not only_models
+                and cand.quality.value <= answers[-1].candidate.quality.value
+            ):
+                attempts.append(
+                    Attempt(
+                        model.key,
+                        model.provider,
+                        "skipped",
+                        f"not more capable than {answers[-1].candidate.key} "
+                        f"({cand.quality.value:.2f} <= {answers[-1].candidate.quality.value:.2f})",
+                    )
+                )
                 continue
             out_tokens = min(max_tokens or model.max_tokens, hard_cap)
             if budget_inr is not None:
-                est = self.cost.estimate_inr(model, tokens_in=est_in, tokens_out=out_tokens)
+                # local compute counts too: the router's estimate, not only the list price
+                est, _secs = self.router.estimate(model, tokens_in=est_in, tokens_out=out_tokens)
                 if spent + est > budget_inr:
+                    budget_blocked = True
                     attempts.append(
                         Attempt(
                             model.key,
@@ -307,6 +439,17 @@ class ModelGateway:
                         )
                     )
                     continue
+            if answers:
+                prev = answers[-1]
+                reason = f"escalation after {prev.candidate.key}: {prev.attempt.outcome}" + (
+                    f" {prev.confidence:.2f} < {gate:.2f}"
+                    if prev.attempt.outcome == "low_confidence"
+                    else ""
+                )
+            elif errors:
+                reason = "failover after a provider error"
+            else:
+                reason = "cheapest capable" if plan.preference != "best_quality" else "most capable"
             provider = self.providers[model.provider]
             request = ModelRequest(
                 messages,
@@ -315,13 +458,16 @@ class ModelGateway:
                 max_tokens=out_tokens,
                 temperature=temperature,
             )
-            is_retry = any(a.outcome == "error" for a in attempts)
+            is_retry = errors > 0
+            escalation = bool(answers)
+            attempt_no = len(attempts) + 1
             t0 = time.perf_counter()
             try:
                 response = provider.chat(model, request)
             except ProviderError as exc:
                 latency = int((time.perf_counter() - t0) * 1000)
                 self._note_rate_limit(model.provider, exc)
+                errors += 1
                 ledger_id = self.cost.record(
                     conn,
                     kind="llm",
@@ -337,9 +483,20 @@ class ModelGateway:
                     latency_ms=latency,
                     status="error",
                     tag=str(exc),
+                    escalation=escalation,
+                    route_reason=reason,
+                    attempt_no=attempt_no,
                 )
                 attempts.append(
-                    Attempt(model.key, model.provider, "error", str(exc), latency, ledger_id)
+                    Attempt(
+                        model.key,
+                        model.provider,
+                        "error",
+                        str(exc),
+                        latency,
+                        ledger_id,
+                        reason=reason,
+                    )
                 )
                 log.warning(
                     "model %s failed (%s); failing over",
@@ -354,6 +511,25 @@ class ModelGateway:
                 tokens_out=response.tokens_out,
                 compute_seconds=response.compute_seconds,
             )
+            parsed = response.json()
+            raw = parsed.get("confidence") if parsed else None
+            try:
+                raw_conf = min(max(float(raw), 0.0), 1.0) if raw is not None else 0.0
+            except (TypeError, ValueError):
+                raw_conf = 0.0
+            confidence, calibrated = self.calibrator.calibrate(conn, model.key, cal_task, raw_conf)
+            if parsed is None:
+                outcome = "refusal" if looks_like_refusal(response.text) else "invalid"
+                detail = f"answer was not JSON: {response.text[:120]}"
+                confidence, calibrated = 0.0, False
+            elif raw is None and not wants_confidence:
+                outcome, detail = "ok", f"{response.served_model} (no confidence asked for)"
+                confidence, calibrated = 1.0, False
+            elif confidence >= gate:
+                outcome, detail = "ok", response.served_model
+            else:
+                outcome = "low_confidence"
+                detail = f"confidence {confidence:.2f} below the gate {gate:.2f}"
             ledger_id = self.cost.record(
                 conn,
                 kind="llm",
@@ -373,60 +549,108 @@ class ModelGateway:
                 latency_ms=response.latency_ms,
                 status="ok",
                 tag=purpose,
+                escalation=escalation,
+                route_reason=reason,
+                attempt_no=attempt_no,
             )
-            attempts.append(
-                Attempt(
-                    model.key,
-                    model.provider,
-                    "ok",
-                    response.served_model,
-                    response.latency_ms,
-                    ledger_id,
+            attempt = Attempt(
+                model.key,
+                model.provider,
+                outcome,
+                detail,
+                response.latency_ms,
+                ledger_id,
+                confidence=round(confidence, 4),
+                cost_inr=priced.cost_inr,
+                reason=reason,
+            )
+            attempts.append(attempt)
+            answers.append(_Answer(cand, response, parsed, confidence, calibrated, priced, attempt))
+            if outcome == "ok":
+                break
+        if not answers:
+            summary = self._summary(attempts, plan)
+            if budget_blocked and errors == 0:
+                raise BudgetExceeded(
+                    f"tier {tier}: every capable model would exceed the run budget of {budget_inr} INR ({summary})"
                 )
-            )
-            payload_log_id = self._log_payload(
+            raise ModelUnavailable(f"tier {tier}: no model answered. {summary or 'empty pool'}")
+        best = max(
+            answers, key=lambda a: (a.attempt.outcome == "ok", a.confidence, -answers.index(a))
+        )
+        escalations = len(answers) - 1
+        routing_log = {
+            **plan.as_dict(),
+            "attempts": [a.as_dict() for a in attempts],
+            "chosen": best.candidate.key,
+            "escalations": escalations,
+            "failovers": errors,
+            "gate_met": best.attempt.outcome == "ok",
+        }
+        for ans in answers:
+            ans.payload_log_id = self._log_payload(
                 conn,
                 egress,
-                response,
-                model,
-                provider_cfg,
+                ans.response,
+                ans.candidate.model,
+                ans.candidate.provider,
                 tier=tier,
                 purpose=purpose,
                 run_id=run_id,
                 step_run_id=step_run_id,
                 agent_id=agent_id,
-                priced=priced,
+                priced=ans.priced,
                 attempts=attempts,
+                routing=routing_log,
+                chosen=ans is best,
             )
-            return GatewayCall(
-                text=response.text,
-                parsed=response.json(),
-                model_key=model.key,
-                model_name=model.name,
-                served_model=response.served_model,
-                provider=model.provider,
-                tier=tier,
-                hosting_region=provider_cfg.hosting.region,
-                hosting_location=provider_cfg.hosting.location,
-                tokens_in=response.tokens_in,
-                tokens_out=response.tokens_out,
-                latency_ms=response.latency_ms,
-                cost_inr=priced.cost_inr,
-                list_cost_inr=priced.list_cost_inr,
-                payload_log_id=payload_log_id,
-                egress=egress,
-                attempts=attempts,
+        if escalations:
+            log.info(
+                "routing: %s answered after %d escalation(s) on tier %s (%s)",
+                best.candidate.key,
+                escalations,
+                tier,
+                plan.complexity.label,
+                extra={"run_id": run_id},
             )
-        summary = "; ".join(f"{a.model_key}: {a.outcome} ({a.detail})" for a in attempts)
-        if attempts and all(
-            a.outcome == "skipped" and a.detail.startswith("run budget") for a in attempts
-        ):
-            raise BudgetExceeded(
-                f"tier {tier}: every model would exceed the run budget of {budget_inr} INR ({summary})"
-            )
-        raise ModelUnavailable(f"tier {tier}: no model answered. {summary or 'empty chain'}")
+        total_cost = sum(a.priced.cost_inr for a in answers)
+        total_list = sum(a.priced.list_cost_inr for a in answers)
+        return GatewayCall(
+            text=best.response.text,
+            parsed=best.parsed,
+            model_key=best.candidate.key,
+            model_name=best.candidate.model.name,
+            served_model=best.response.served_model,
+            provider=best.candidate.model.provider,
+            tier=tier,
+            hosting_region=best.candidate.provider.hosting.region,
+            hosting_location=best.candidate.provider.hosting.location,
+            tokens_in=best.response.tokens_in,
+            tokens_out=best.response.tokens_out,
+            latency_ms=best.response.latency_ms,
+            cost_inr=total_cost,
+            list_cost_inr=total_list,
+            payload_log_id=best.payload_log_id,
+            egress=egress,
+            attempts=attempts,
+            confidence=round(best.confidence, 4),
+            calibrated=best.calibrated,
+            gate=gate,
+            gate_met=best.attempt.outcome == "ok",
+            chosen_cost_inr=best.priced.cost_inr,
+            escalations=escalations,
+            routing=routing_log,
+        )
 
     # ---- helpers ------------------------------------------------------------------------------
+    @staticmethod
+    def _summary(attempts: list[Attempt], plan: Plan) -> str:
+        parts = [f"{a.model_key}: {a.outcome} ({a.detail})" for a in attempts]
+        parts += [
+            f"{c.key}: out ({c.excluded or c.skipped})" for c in plan.candidates if not c.eligible
+        ]
+        return "; ".join(parts)
+
     @staticmethod
     def _workflow_of(conn: psycopg.Connection[Any], run_id: str) -> str:
         row = conn.execute(
@@ -449,6 +673,8 @@ class ModelGateway:
         agent_id: str,
         priced: Priced,
         attempts: list[Attempt],
+        routing: dict[str, Any] | None = None,
+        chosen: bool = True,
     ) -> int:
         summary = {
             "served_model": response.served_model,
@@ -457,6 +683,8 @@ class ModelGateway:
             "text": self.egress.mask_output(response.text)[:1000],
             "attempts": [a.as_dict() for a in attempts],
             "egress": egress.summary(),
+            "chosen": chosen,
+            "routing": routing or {},
         }
         row = conn.execute(
             """insert into model_payload_log(run_id, step_run_id, agent_id, tier, provider, model, hosting_region,
@@ -479,7 +707,7 @@ class ModelGateway:
                 if self.config.egress.log_masked_payloads
                 else "[payload logging is off]",
                 Jsonb(egress.masked_entities),
-                json.dumps(summary, ensure_ascii=False),
+                json.dumps(summary, ensure_ascii=False, default=str),
                 response.tokens_in,
                 response.tokens_out,
                 round(priced.cost_inr, 6),
@@ -502,6 +730,7 @@ def build_gateway(
     hardware_profile: str | None = None,
     config: ModelsConfig | None = None,
     profiles: HardwareProfiles | None = None,
+    capacity: Capacity | None = None,
 ) -> ModelGateway:
     settings = settings or get_settings()
     governance = governance or Governance.load()
@@ -516,4 +745,5 @@ def build_gateway(
         governance=governance,
         envelope=envelope,
         hardware_profile=hardware_profile,
+        capacity=capacity,
     )

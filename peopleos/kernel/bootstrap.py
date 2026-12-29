@@ -108,6 +108,13 @@ def build_kernel(
     if agent_runner is None:
         gateway = gateway or build_gateway(settings, governance, client=model_client)
         agent_runner = GatewayAgentRunner(gateway)
+    if gateway is not None and load_registry_from_db:
+        # The candidate pool follows the latest hardware check and the measured eval accuracy.
+        try:
+            with db.tx(ctx=DbContext.system()) as conn:
+                gateway.refresh_pool(conn)
+        except Exception:  # noqa: BLE001 - database may be down; the live look taken at build stands
+            pass
     engine = Engine(
         db,
         registry,
@@ -162,7 +169,8 @@ def kernel_summary(k: Kernel) -> dict[str, Any]:
         "reserved_version": k.reserved.version,
         "connectors": k.connectors.names(),
         "hardware_profile": k.gateway.profile_key if k.gateway else None,
-        "models": {t: [m.key for m in k.gateway.chain(t)] for t in k.gateway.config.tiers}
+        "models": {t: k.gateway.route_preview(t) for t in k.gateway.config.tiers}
         if k.gateway
         else {},
+        "routing_preference": k.gateway.config.routing.preference if k.gateway else None,
     }

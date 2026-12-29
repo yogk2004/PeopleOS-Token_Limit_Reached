@@ -26,6 +26,7 @@ class FakeProvider:
         fail_rate: float = 0.0,
         seed: int = 7,
         installed: list[str] | None = None,
+        keys: list[str] | None = None,
     ) -> None:
         self.name = name
         self.config = config or ProviderConfig(
@@ -33,6 +34,8 @@ class FakeProvider:
             base_url="http://fake.invalid",
             hosting=Hosting(region="IN", location="in-process fake", production_ok=True),
         )
+        # Hosted fakes "have a key" unless a test takes it away (the router excludes keyless models).
+        self.keys: list[str] = ["fake-key"] if keys is None else list(keys)
         self.script: deque[Any] = deque(responses or [])
         self.default: Any = {"label": "other", "confidence": 0.5}
         self.always: Any = None
@@ -74,6 +77,13 @@ class FakeProvider:
 
     def installed_models(self) -> list[dict[str, Any]]:
         return [{"name": n, "size_gb": 0.0} for n in (self.installed or [])]
+
+    def api_keys(self) -> list[str]:
+        return list(self.keys)
+
+    @property
+    def base_url(self) -> str:
+        return self.config.base_url or "http://fake.invalid"
 
     @property
     def last_request(self) -> ModelRequest | None:

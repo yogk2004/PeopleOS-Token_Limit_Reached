@@ -234,7 +234,7 @@ def test_resignation_names_the_manager_then_hr_in_chat_and_inbox(
 def test_explain_uses_only_the_facts_and_a_small_model(client, kernel, settings, scripted):
     ravi = _login(client, "ravi.nair@tbo.example", settings)
     run_id = _file_short_notice_leave(client, kernel, scripted, ravi)
-    calls_before = len(scripted.fakes["ollama"].calls)
+    before = {name: len(f.calls) for name, f in scripted.fakes.items()}
     reply = _say(client, ravi, "what is happening with my leave request")
     assert reply["kind"] == "answer" and "Meera Rao" in reply["text"], reply
     assert [a["id"] for a in reply["actions"]] == ["inbox", "run"]
@@ -244,11 +244,16 @@ def test_explain_uses_only_the_facts_and_a_small_model(client, kernel, settings,
     )
     assert "phrased by" in reply["footnote"] and "(T1)" in reply["footnote"], reply["footnote"]
     assert "T3" not in reply["footnote"]
-    assert len(scripted.fakes["ollama"].calls) == calls_before + 1
-    key, request = scripted.fakes["ollama"].calls[-1]
-    assert (
-        key == "qwen2.5-1.5b-local" and "Meera" not in request.messages[-1].content
-    )  # names tokenised
+    # exactly one model call, made by the cheapest model the router finds capable of "explain"
+    # work; the footnote names that model, and it is never a T3-only one
+    expected = scripted.gw.route_preview("T1", "explain")[0]
+    made = {
+        n: len(f.calls) - before[n] for n, f in scripted.fakes.items() if len(f.calls) > before[n]
+    }
+    assert sum(made.values()) == 1, made
+    key, request = scripted.fakes[next(iter(made))].calls[-1]
+    assert key == expected and f"phrased by {expected} (T1)" in reply["footnote"], reply["footnote"]
+    assert "Meera" not in request.messages[-1].content  # names tokenised before any model sees them
     with _sys(kernel) as conn:
         logged = conn.execute(
             "select purpose, tier from model_payload_log where purpose = 'chat.explain' order by id desc limit 1"

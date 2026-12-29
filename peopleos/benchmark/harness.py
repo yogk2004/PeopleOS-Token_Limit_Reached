@@ -767,7 +767,7 @@ def summary_lines(results: dict[str, Any]) -> list[str]:
     lines = [
         f"benchmark {results['tag']}  scripted={results['scripted']}  fault_rate={results['fault_rate']}  "
         f"profile={results['hardware_profile']}  faults injected: {results['faults_injected']}",
-        f"{'family':<11}{'runs':>6}{'done':>6}{'INR median':>12}{'INR mean':>10}{'INR p95':>9}{'no back office':>16}{'no human':>10}{'escal.':>8}{'reserved':>10}{'calls':>7}",
+        f"{'family':<11}{'runs':>6}{'done':>6}{'INR median':>12}{'INR mean':>10}{'INR p95':>9}{'no back office':>16}{'no human':>10}{'escal.':>8}{'reserved':>10}{'calls':>7}{'model esc.':>12}{'esc. INR':>10}",
     ]
     for fam, m in results["families"].items():
         if not m.get("runs"):
@@ -780,6 +780,7 @@ def summary_lines(results: dict[str, Any]) -> list[str]:
         lines.append(
             f"{fam:<11}{m['runs']:>6}{m['completed']:>6}{c['median']:>12.4f}{c['mean']:>10.4f}{c['p95']:>9.4f}"
             f"{pct(a['no_back_office_touch']):>16}{pct(a['no_human_touch']):>10}{pct(e['rate']):>8}{pct(e['reserved_rate']):>10}{m['model_calls']:>7}"
+            f"{pct(m.get('model_escalation_rate')):>12}{float(m.get('model_escalation_cost_inr') or 0):>10.4f}"
         )
     p = results["projection"]
     lines.append(

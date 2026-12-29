@@ -1,4 +1,4 @@
-"""`peopleos models list|test|eval|payloads|costs|calibration|rules-only`: the gateway, measured."""
+"""`peopleos models list|route|test|eval|payloads|costs|calibration|rules-only`: the gateway, measured."""
 
 from __future__ import annotations
 
@@ -40,8 +40,11 @@ def _system_conn() -> Any:
 # ---------------------------------------------------------------------------------------- list
 @models_app.command("list")
 def list_models() -> None:
-    """Every configured model with hosting, price (and where it came from), licence and tier use."""
+    """Every configured model with hosting, price (and where it came from), licence, estimated
+    cost per call, capability (measured or assumed) and whether the router can use it now."""
     gw = _gateway()
+    with _system_conn() as conn:
+        gw.refresh_pool(conn)
     cfg = gw.config
     t = Table(
         title=f"Models (price table {cfg.price_table_version}, 1 USD = {cfg.fx_inr_per_usd} INR)"
@@ -52,32 +55,147 @@ def list_models() -> None:
         "hosted",
         "USD/Mtok in/out",
         "price source",
+        "est INR/call",
+        "capability",
         "licence",
         "data",
         "state",
     ):
         t.add_column(col)
-    for key, m in cfg.models.items():
-        p = cfg.provider_of(m)
+    for cand in gw.router.pool():
+        m, p = cand.model, cand.provider
         reason = gw.eligibility(m)
         t.add_row(
-            key,
+            m.key,
             f"{m.provider}: {m.name}",
             f"{p.hosting.region} ({'free tier' if p.is_free_tier else 'local' if p.is_local else 'paid'})",
             f"{m.price_usd_per_mtok.input:g} / {m.price_usd_per_mtok.output:g}",
             m.price_confidence,
+            f"{cand.est_cost_inr:.4f}",
+            f"{cand.quality.value:.2f} ({cand.quality.source})",
             m.licence[:38],
             ",".join(m.allowed_data_classes),
             "[green]eligible[/green]" if reason is None else f"[yellow]{reason}[/yellow]",
         )
     console.print(t)
-    t2 = Table(title=f"Tier chains on profile {gw.profile_key} (mode: {gw.settings.peopleos_mode})")
-    t2.add_column("tier")
-    t2.add_column("chain (primary -> failover)")
-    t2.add_column("note")
+    cap = gw.router.capacity
+    console.print(
+        f"capacity: {cap.source}; free RAM {cap.ram_available_gb} GB; installed: "
+        f"{', '.join(sorted(cap.installed)) or 'none'}; preference {cfg.routing.preference}"
+    )
+    t2 = Table(
+        title=f"Tiers on profile {gw.profile_key} (mode: {gw.settings.peopleos_mode}): the order the router tries"
+    )
+    for col in ("tier", "floor", "gate", "task classes", "would route (cheapest capable first)"):
+        t2.add_column(col)
     for tier, tc in cfg.tiers.items():
-        t2.add_row(tier, " -> ".join(m.key for m in gw.chain(tier)), tc.description)
+        t2.add_row(
+            tier,
+            tc.floor,
+            f"{cfg.gate(tier):.2f}",
+            ",".join(tc.allowed_task_classes) or "any",
+            " -> ".join(gw.route_preview(tier)) or "[red]nothing can run[/red]",
+        )
     console.print(t2)
+    console.print('`peopleos models route --explain "<task>"` shows the decision for one task.')
+
+
+# --------------------------------------------------------------------------------------- route
+@models_app.command("route")
+def route(
+    explain: str = typer.Option(
+        ..., "--explain", help="the task, in words or as JSON; nothing is sent to any model"
+    ),
+    tier: str = typer.Option("T1", "--tier"),
+    task_class: str = typer.Option(
+        "simple", "--task-class", help="simple | moderate | complex | explain"
+    ),
+    preference: str | None = typer.Option(
+        None, "--preference", help="lowest_cost | balanced | best_quality (default: config)"
+    ),
+    data_classes: str = typer.Option("P0,P1,P2", "--data-classes"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Dry run of the router: complexity, candidates with cost and capability, and the order
+    models would be tried in. No model is called and nothing is written."""
+    gw = _gateway()
+    with _system_conn() as conn:
+        gw.refresh_pool(conn)
+        hosted_today = gw.cost.hosted_list_cost_today(conn)
+    try:
+        payload: Any = json.loads(explain)
+    except ValueError:
+        payload = {"task": explain}
+    text = json.dumps(payload, ensure_ascii=False)
+    plan = gw.plan(
+        tier=tier,
+        task_class=task_class,
+        text=text,
+        payload=payload,
+        tokens_in=len(text) // 4 + 40,
+        hosted_list_today=hosted_today,
+        preference=preference,
+    )
+    classes = {c.strip() for c in data_classes.split(",") if c.strip()}
+    if as_json:
+        console.print_json(json.dumps(plan.as_dict(), default=str))
+        return
+    c = plan.complexity
+    console.print(f"[bold]complexity[/bold] {c.score:.2f} -> {c.label}")
+    for r in c.reasons:
+        console.print(f"  - {r}")
+    cap = plan.capacity
+    console.print(
+        f"[bold]capacity[/bold] {cap.get('source')}: free RAM {cap.get('ram_available_gb')} GB, "
+        f"VRAM {cap.get('vram_total_gb') or 0} GB, installed {', '.join(cap.get('installed') or []) or 'none'}"
+    )
+    console.print(
+        f"[bold]preference[/bold] {plan.preference}: capability floor {plan.capability_floor:.2f}, "
+        f"confidence gate {plan.gate:.2f}, up to {gw.config.routing.max_escalations} escalation(s) and "
+        f"{gw.config.routing.max_failovers} failover(s)"
+    )
+    t = Table(title="candidates in the order the router walks them")
+    for col in ("#", "model", "where", "est INR", "est s", "capability", "decision"):
+        t.add_column(col)
+    order = {cand.key: i + 1 for i, cand in enumerate(plan.order)}
+    for cand in plan.candidates:
+        n = order.get(cand.key)
+        skip = gw._call_time_skip(cand.model, classes) if cand.eligible else None
+        if cand.excluded:
+            decision = f"[yellow]out: {cand.excluded}[/yellow]"
+        elif cand.skipped:
+            decision = f"[yellow]skipped: {cand.skipped}[/yellow]"
+        elif skip:
+            decision = f"[yellow]skipped: {skip}[/yellow]"
+        elif n == 1:
+            decision = (
+                "[green]first: cheapest capable[/green]"
+                if plan.preference != "best_quality"
+                else "[green]first: most capable[/green]"
+            )
+        elif (n or 1) - 1 <= gw.config.routing.max_escalations:
+            decision = f"escalation {(n or 1) - 1} if the answer before it misses the gate"
+        else:
+            decision = (
+                f"reached only after a provider error: the escalation limit is "
+                f"{gw.config.routing.max_escalations}"
+            )
+        t.add_row(
+            str(n or ""),
+            cand.key,
+            cand.provider.hosting.region,
+            f"{cand.est_cost_inr:.4f}",
+            f"{cand.est_seconds:.1f}",
+            f"{cand.quality.value:.2f} ({cand.quality.source})",
+            decision,
+        )
+    console.print(t)
+    if not plan.order:
+        console.print("[red]no model can take this task here; it would go to a named human[/red]")
+    console.print(
+        "After the escalation limit, or when the run or daily budget would be exceeded, the step "
+        "goes to a named human. Nothing was sent to a model."
+    )
 
 
 # ---------------------------------------------------------------------------------------- test
@@ -129,10 +247,16 @@ def test_profile(
     tiers: str = typer.Option("T1,T2,T3", "--tiers", help="comma-separated tiers to exercise"),
     record: bool = typer.Option(True, "--record/--no-record", help="write cost ledger rows"),
 ) -> None:
-    """Call every model a profile can use with a tiny JSON prompt and report what really answered."""
+    """Call every model the router could pick on each tier with a tiny JSON prompt and report
+    what really answered; models the pool leaves out are listed with the reason."""
     from peopleos.kernel.errors import DatabaseUnavailable
 
     gw = _gateway(profile)
+    try:
+        with _system_conn() as conn:
+            gw.refresh_pool(conn)
+    except DatabaseUnavailable:
+        pass  # the live look taken when the gateway was built stands
     t = Table(title=f"models test: profile {gw.profile_key}")
     for col in ("tier", "model", "where", "result", "latency", "tokens in/out", "INR paid / list"):
         t.add_column(col)
@@ -140,10 +264,14 @@ def test_profile(
     rc = 0
     seen: set[str] = set()
     for tier in [x.strip() for x in tiers.split(",") if x.strip()]:
-        for model in gw.chain(tier):
-            p = gw.config.provider_of(model)
+        tc = gw.config.tier(tier)
+        task_class = tc.allowed_task_classes[0] if tc.allowed_task_classes else "simple"
+        plan = gw.plan(tier=tier, task_class=task_class)
+        for cand in plan.candidates:
+            model = cand.model
+            p = cand.provider
             where = f"{p.hosting.region}: {p.hosting.location[:28]}"
-            reason = gw.eligibility(model)
+            reason = cand.excluded or cand.skipped or gw.eligibility(model)
             if reason:
                 t.add_row(tier, model.key, where, f"[yellow]skipped: {reason}[/yellow]", "", "", "")
                 continue
@@ -245,69 +373,65 @@ def run_eval(
     pace = 60.0 / max(1, gw.config.budgets.hosted_requests_per_minute)
     per_model: dict[str, dict[str, Any]] = {}
     failures: list[str] = []
-    if model_key:
-        chain_backup = gw.config.tiers[tier].failover, gw.config.tiers[tier].primary
-        gw.config.tiers[tier].primary, gw.config.tiers[tier].failover = model_key, []
-    try:
-        for i, ex in enumerate(examples):
-            with _system_conn() as conn:
-                call = None
-                for attempt in range(4):
-                    try:
-                        call = gw.complete(
-                            conn,
-                            tier=tier,
-                            purpose=f"eval:{task}",
-                            system_prompt=system_prompt,
-                            payload=ex["input"],
-                            run_id=run_id,
-                        )
-                        break
-                    except KernelError as exc:
-                        waits = [gw.rate_limited_for(p) for p in gw.providers]
-                        if "429" in str(exc) and attempt < 3:
-                            time.sleep(
-                                min(max(waits + [pace]), 60.0)
-                            )  # free tiers: wait out the window
-                            continue
-                        failures.append(f"#{i}: {exc}")
-                        break
-                if call is None:
-                    continue
-                if not gw.config.is_local(gw.config.model(call.model_key)) and pace > 0:
-                    time.sleep(pace)  # stay under hosted_requests_per_minute
-                parsed = call.parsed or {}
-                predicted = str(parsed.get("label", "")).strip()
+    only = [model_key] if model_key else None  # pin one model: no escalation, measure it alone
+    for i, ex in enumerate(examples):
+        with _system_conn() as conn:
+            call = None
+            for attempt in range(4):
                 try:
-                    conf = min(max(float(parsed.get("confidence", 0.0)), 0.0), 1.0)
-                except (TypeError, ValueError):
-                    conf = 0.0
-                correct = predicted == str(ex["label"])
-                gw.calibrator.record(conn, call.model_key, task, conf, correct)
-                stat = per_model.setdefault(
-                    call.model_key,
-                    {
-                        "n": 0,
-                        "correct": 0,
-                        "latencies": [],
-                        "cost_inr": 0.0,
-                        "list_cost_inr": 0.0,
-                        "provider": call.provider,
-                        "wrong": [],
-                    },
-                )
-                stat["n"] += 1
-                stat["correct"] += int(correct)
-                stat["latencies"].append(call.latency_ms)
-                stat["cost_inr"] += call.cost_inr
-                stat["list_cost_inr"] += call.list_cost_inr
-                if not correct:
-                    stat["wrong"].append(
-                        {"i": i, "expected": ex["label"], "got": predicted, "confidence": conf}
+                    call = gw.complete(
+                        conn,
+                        tier=tier,
+                        purpose=f"eval:{task}",
+                        system_prompt=system_prompt,
+                        payload=ex["input"],
+                        run_id=run_id,
+                        calibration_task=task,
+                        only_models=only,
                     )
-    finally:
-        if model_key:
-            gw.config.tiers[tier].failover, gw.config.tiers[tier].primary = chain_backup
+                    break
+                except KernelError as exc:
+                    waits = [gw.rate_limited_for(p) for p in gw.providers]
+                    if "429" in str(exc) and attempt < 3:
+                        time.sleep(
+                            min(max(waits + [pace]), 60.0)
+                        )  # free tiers: wait out the window
+                        continue
+                    failures.append(f"#{i}: {exc}")
+                    break
+            if call is None:
+                continue
+            if not gw.config.is_local(gw.config.model(call.model_key)) and pace > 0:
+                time.sleep(pace)  # stay under hosted_requests_per_minute
+            parsed = call.parsed or {}
+            predicted = str(parsed.get("label", "")).strip()
+            try:
+                conf = min(max(float(parsed.get("confidence", 0.0)), 0.0), 1.0)
+            except (TypeError, ValueError):
+                conf = 0.0
+            correct = predicted == str(ex["label"])
+            gw.calibrator.record(conn, call.model_key, task, conf, correct)
+            stat = per_model.setdefault(
+                call.model_key,
+                {
+                    "n": 0,
+                    "correct": 0,
+                    "latencies": [],
+                    "cost_inr": 0.0,
+                    "list_cost_inr": 0.0,
+                    "provider": call.provider,
+                    "wrong": [],
+                },
+            )
+            stat["n"] += 1
+            stat["correct"] += int(correct)
+            stat["latencies"].append(call.latency_ms)
+            stat["cost_inr"] += call.cost_inr
+            stat["list_cost_inr"] += call.list_cost_inr
+            if not correct:
+                stat["wrong"].append(
+                    {"i": i, "expected": ex["label"], "got": predicted, "confidence": conf}
+                )
     results = []
     for key, s in per_model.items():
         lat = sorted(s["latencies"])

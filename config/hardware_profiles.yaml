@@ -18,7 +18,7 @@ profiles:
     ocr: { backend: plain_text, lazy: true }          # rapidocr optional; never sends images anywhere
     presidio: { enabled: false }                      # deterministic recognisers always run
     hosted_tiers: [T2, T3]
-    eval_accuracy: { doc_verifier: 0.4167, intent: 0.55 }   # filled by `peopleos models test`
+    eval_accuracy: { doc_verifier: 0.4167, intent: 0.55 }   # measured by `peopleos models eval --write` (the router prefers eval_run rows)
     cost_note: "cheapest: local T1; hosted T2/T3 only on low confidence"
   ram_8gb:
     description: "8 GB RAM. Better local model, Presidio NER on, normal OCR."

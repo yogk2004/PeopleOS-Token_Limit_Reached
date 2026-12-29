@@ -1,7 +1,10 @@
 """Typed view of `config/models.yaml` and `config/hardware_profiles.yaml`.
 
-Changing a provider, a model, a price or a tier is an edit to YAML; this module only validates it
-and answers questions such as "which models serve tier T1 on the ram_4gb profile?".
+Changing a provider, a model, a price, a tier gate or a routing tunable is an edit to YAML; this
+module only validates it and answers questions such as "what does tier T2 require?" or "which
+capability floor applies to a complex task under the balanced preference?". Which model answers a
+call is decided at run time by `peopleos.kernel.models.router` from these figures and from what
+this machine can run.
 """
 
 from __future__ import annotations
@@ -18,7 +21,10 @@ from peopleos.settings import REPO_ROOT
 
 MODELS_PATH = REPO_ROOT / "config" / "models.yaml"
 PROFILES_PATH = REPO_ROOT / "config" / "hardware_profiles.yaml"
-PROFILE_REF = "@profile."
+
+ComplexityLabel = Literal["simple", "moderate", "complex"]
+Preference = Literal["lowest_cost", "balanced", "best_quality"]
+LABELS: tuple[str, ...] = ("simple", "moderate", "complex")
 
 
 class Hosting(BaseModel):
@@ -61,6 +67,12 @@ class ModelConfig(BaseModel):
     params_b: float | None = None
     quantisation: str = ""
     approx_download_gb: float | None = None
+    ram_gb_needed: float | None = (
+        None  # local models: RAM to load and run; estimated from the download when absent
+    )
+    quality_prior: float | None = (
+        None  # assumed capability 0..1 until an eval measures it (hosted models without a size)
+    )
     context_window: int = 8192
     max_tokens: int = 600
     temperature: float = 0.1
@@ -81,20 +93,29 @@ class ModelConfig(BaseModel):
     def _never_p3(self) -> ModelConfig:
         if "P3" in self.allowed_data_classes:
             raise ValueError(f"model {self.name}: P3 data may never reach a model")
+        if self.quality_prior is not None and not 0.0 <= self.quality_prior <= 1.0:
+            raise ValueError(f"model {self.name}: quality_prior must be between 0 and 1")
         return self
+
+    @property
+    def ram_needed_gb(self) -> float | None:
+        """RAM a local model needs: the configured figure, else weights plus a context allowance."""
+        if self.ram_gb_needed is not None:
+            return self.ram_gb_needed
+        if self.approx_download_gb is not None:
+            return round(self.approx_download_gb * 1.2 + 0.4, 1)
+        return None
 
 
 class TierConfig(BaseModel):
+    """A tier is a service level: the least complexity it handles and the confidence gate an
+    answer must pass. The router picks the cheapest model able to do work of that complexity."""
+
     description: str = ""
-    primary: str
-    failover: list[str] = Field(default_factory=list)
-    min_confidence: float = 0.0
+    floor: ComplexityLabel = "simple"
+    min_confidence: float = 0.0  # 0 means "use routing.default_min_confidence"
     allowed_task_classes: list[str] = Field(default_factory=list)
     note: str = ""
-
-    @property
-    def chain(self) -> list[str]:
-        return [self.primary, *self.failover]
 
 
 class Budgets(BaseModel):
@@ -130,6 +151,72 @@ class EmbeddingsConfig(BaseModel):
     licence: str = "MIT"
 
 
+class CapabilityFloors(BaseModel):
+    """Least capability (measured accuracy, or an assumed prior) a model needs per complexity."""
+
+    simple: float = 0.0
+    moderate: float = 0.40
+    complex: float = 0.65
+
+    def for_label(self, label: str) -> float:
+        return float(getattr(self, label, self.simple))
+
+
+class ComplexityConfig(BaseModel):
+    """Tunables of the deterministic complexity scorer (see router.ComplexityScorer)."""
+
+    task_class: dict[str, float] = Field(
+        default_factory=lambda: {"simple": 0.20, "explain": 0.45, "moderate": 0.50, "complex": 0.80}
+    )
+    moderate_from: float = 0.40  # score at which the label becomes "moderate"
+    complex_from: float = 0.70  # score at which the label becomes "complex"
+    long_input_tokens: int = 800
+    very_long_input_tokens: int = 2000
+    many_items: int = 4
+    very_many_items: int = 9
+    large_schema_properties: int = 8
+
+    @model_validator(mode="after")
+    def _ordered(self) -> ComplexityConfig:
+        if not 0.0 < self.moderate_from < self.complex_from <= 1.0:
+            raise ValueError("complexity: need 0 < moderate_from < complex_from <= 1")
+        return self
+
+
+def _default_floors() -> dict[str, CapabilityFloors]:
+    return {
+        "lowest_cost": CapabilityFloors(simple=0.0, moderate=0.40, complex=0.65),
+        "balanced": CapabilityFloors(simple=0.30, moderate=0.55, complex=0.75),
+        "best_quality": CapabilityFloors(simple=0.30, moderate=0.55, complex=0.75),
+    }
+
+
+class RoutingConfig(BaseModel):
+    """The `routing:` section of config/models.yaml."""
+
+    preference: Preference = "balanced"
+    max_escalations: int = 2  # more capable models tried after a low-confidence or invalid answer
+    max_failovers: int = 2  # other models tried after provider errors
+    default_min_confidence: float = 0.70  # gate for a tier that sets no min_confidence
+    capability_floor: dict[str, CapabilityFloors] = Field(default_factory=_default_floors)
+    complexity: ComplexityConfig = Field(default_factory=ComplexityConfig)
+    local_tokens_per_second_prior: float = 60.0  # divided by params_b when no latency is measured
+    local_startup_seconds_prior: float = 1.5
+    hosted_seconds_prior: float = 2.0
+
+    @model_validator(mode="after")
+    def _complete(self) -> RoutingConfig:
+        defaults = _default_floors()
+        for name, floors in defaults.items():
+            self.capability_floor.setdefault(name, floors)
+        if self.max_escalations < 0 or self.max_failovers < 0:
+            raise ValueError("routing: max_escalations and max_failovers cannot be negative")
+        return self
+
+    def floors(self, preference: str | None = None) -> CapabilityFloors:
+        return self.capability_floor[preference or self.preference]
+
+
 class ModelsConfig(BaseModel):
     price_table_version: str
     fx_inr_per_usd: float = 90.0
@@ -137,6 +224,7 @@ class ModelsConfig(BaseModel):
     providers: dict[str, ProviderConfig]
     models: dict[str, ModelConfig]
     tiers: dict[str, TierConfig]
+    routing: RoutingConfig = Field(default_factory=RoutingConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     budgets: Budgets = Field(default_factory=Budgets)
     egress: EgressConfig = Field(default_factory=EgressConfig)
@@ -148,10 +236,8 @@ class ModelsConfig(BaseModel):
             m.key = key
             if m.provider not in self.providers:
                 raise ValueError(f"model {key}: unknown provider {m.provider!r}")
-        for tier, t in self.tiers.items():
-            for ref in t.chain:
-                if not ref.startswith(PROFILE_REF) and ref not in self.models:
-                    raise ValueError(f"tier {tier}: unknown model {ref!r}")
+        if not self.tiers:
+            raise ValueError("at least one tier must be defined")
         return self
 
     @classmethod
@@ -177,22 +263,10 @@ class ModelsConfig(BaseModel):
         except KeyError:
             raise ConfigError(f"unknown tier {name!r}; tiers: {sorted(self.tiers)}") from None
 
-    def resolve_tier(self, tier: str, profile: HardwareProfile) -> list[ModelConfig]:
-        """Model chain for a tier on a profile: `@profile.local_t1` becomes the profile's local model."""
-        out: list[ModelConfig] = []
-        for ref in self.tier(tier).chain:
-            keys = [ref]
-            if ref.startswith(PROFILE_REF):
-                attr = ref[len(PROFILE_REF) :]
-                value = getattr(profile, attr, None)
-                if value is None:
-                    raise ConfigError(f"tier {tier}: profile {profile.key!r} has no {attr!r}")
-                keys = [str(v) for v in value] if isinstance(value, list) else [str(value)]
-            for k in keys:
-                m = self.model(k)
-                if m not in out:
-                    out.append(m)
-        return out
+    def gate(self, tier: str) -> float:
+        """The calibrated confidence an answer must reach on this tier before it is accepted."""
+        t = self.tier(tier)
+        return t.min_confidence if t.min_confidence > 0 else self.routing.default_min_confidence
 
     def is_local(self, model: ModelConfig) -> bool:
         return self.provider_of(model).is_local

@@ -407,6 +407,9 @@ export interface FamilyMetrics {
   model_payloads_logged?: number;
   model_calls_failed?: number;
   model_retries?: number;
+  model_escalations?: number;
+  model_escalation_rate?: number | null;
+  model_escalation_cost_inr?: number;
   tokens?: { in: number; out: number };
   automation?: { no_back_office_touch: number | null; no_human_touch: number | null; completed: number };
   escalation?: { runs_with_exception_or_outage: number; rate: number | null; runs_with_reserved_decision: number; reserved_rate: number | null; steps_retried: number };
@@ -452,6 +455,7 @@ export interface DashboardSummary {
     by_model: Array<{ provider: string; model: string; hosting_region: string; calls: number; cost_inr: number; avg_latency_ms: number }>;
     by_hardware_profile: Array<{ hardware_profile: string; calls: number; cost_inr: number }>;
     daily: Array<{ day: string; runs: number; completed: number; cost_inr: number }>;
+    escalations: EscalationStats;
   };
   governance: {
     reserved_tasks_open: number; reserved_decided: number; approvals_with_step_up: number; approvals_total: number; pdp_decisions: number; pdp_denies: number; agent_denies: number;
@@ -557,15 +561,39 @@ export interface AdverseReport {
 
 // ---- controls (kill switch) and model inputs ----
 export interface ControlRow { target_type: string; target_id: string; paused: boolean; reason: string | null; set_by: string | null; set_at: string }
-export interface ModelTierEntry { key: string; provider: string; name: string; region: string; location: string; free_tier: boolean; price_usd_per_mtok: { in: number; out: number }; price_confidence: string; licence: string; enabled: boolean; skipped_because: string | null }
+export interface ModelTierEntry {
+  key: string; provider: string; name: string; region: string; location: string; free_tier: boolean; local: boolean;
+  price_usd_per_mtok: { in: number; out: number }; price_confidence: string; licence: string; enabled: boolean;
+  est_cost_inr: number; est_seconds: number; capability: number; capability_source: "measured" | "assumed"; capability_detail: string;
+  order: number | null; skipped_because: string | null;
+}
+export interface RoutingCapacity { source: string; measured_at: string; ram_total_gb: number | null; ram_available_gb: number | null; vram_total_gb: number | null; installed: string[]; ollama_ok: boolean }
+export interface RoutingSettings {
+  preference: "lowest_cost" | "balanced" | "best_quality"; max_escalations: number; max_failovers: number; default_min_confidence: number;
+  capability_floor: Record<string, { simple: number; moderate: number; complex: number }>; capacity: RoutingCapacity; measured_models: string[];
+}
+export interface TierSettings { floor: string; gate: number; allowed_task_classes: string[]; description: string }
 export interface ModelConfig {
   mode: string; hardware_profile: string; price_table_version: string; fx_inr_per_usd: number; rules_only: boolean;
-  tiers: Record<string, ModelTierEntry[]>; budgets: Record<string, unknown>; hosted_list_cost_today_inr: number;
+  tiers: Record<string, ModelTierEntry[]>; tier_settings: Record<string, TierSettings>; routing: RoutingSettings;
+  budgets: Record<string, unknown>; hosted_list_cost_today_inr: number;
   egress: { never_send: string[]; region_allow_production: string[]; tokenise_keys: string[] };
 }
+// The routing decision the gateway stores with every payload (response_summary.routing).
+export interface RoutingCandidate {
+  model: string; name: string; provider: string; local: boolean; region: string; est_cost_inr: number; est_seconds: number;
+  capability: { value: number; source: "measured" | "assumed"; detail: string }; fit: string; excluded: string | null; skipped: string | null;
+}
+export interface RoutingAttempt { model: string; provider: string; outcome: string; detail: string; latency_ms: number | null; confidence: number | null; cost_inr: number; reason: string }
+export interface RoutingLog {
+  complexity: { score: number; label: string; task_class: string; reasons: string[] }; preference: string; capability_floor: number; gate: number;
+  order: string[]; candidates: RoutingCandidate[]; capacity: RoutingCapacity; attempts: RoutingAttempt[]; chosen: string; escalations: number; failovers: number; gate_met: boolean;
+}
+export interface ResponseSummary { served_model?: string; finish_reason?: string; text?: string; attempts?: RoutingAttempt[]; chosen?: boolean; routing?: RoutingLog; [k: string]: unknown }
+export interface EscalationStats { since_days: number; calls: number; escalated_calls: number; rate: number | null; cost_inr: number; list_cost_inr: number; by_workflow: Array<{ workflow_id: string; calls: number; escalated_calls: number; rate: number | null; cost_inr: number }> }
 export interface PayloadRow { id: number; ts: string; run_id: string | null; step_run_id: string | null; agent_id: string | null; tier: string; provider: string; model: string; hosting_region: string | null; hosting_location: string | null; purpose: string | null; tokens_in: number; tokens_out: number; cost_inr: number; fields_sent: number; fields_dropped: number }
 export interface DroppedField { field: string; reason: string }
-export interface PayloadDetail extends Omit<PayloadRow, "fields_sent" | "fields_dropped"> { fields_sent: string[]; fields_dropped: DroppedField[]; masked_payload: unknown; masked_entities: Array<Record<string, unknown>>; response_summary: unknown }
-export interface CostTotals { calls: number; errors: number; retries: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; credits_used_usd: number; compute_seconds: number }
-export interface CostByModel { provider: string; model: string; tier: string; hosting_region: string | null; calls: number; errors: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; avg_latency_ms: number }
-export interface CostSummary { since_days: number; totals: CostTotals; by_model: CostByModel[]; per_workflow: Array<Record<string, unknown>>; hosted_list_cost_today_inr: number; daily_hosted_budget_inr: number; price_table_version: string }
+export interface PayloadDetail extends Omit<PayloadRow, "fields_sent" | "fields_dropped"> { fields_sent: string[]; fields_dropped: DroppedField[]; masked_payload: unknown; masked_entities: Array<Record<string, unknown>>; response_summary: ResponseSummary | string | null }
+export interface CostTotals { calls: number; errors: number; retries: number; escalations: number; escalation_cost_inr: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; credits_used_usd: number; compute_seconds: number }
+export interface CostByModel { provider: string; model: string; tier: string; hosting_region: string | null; calls: number; errors: number; escalations: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; avg_latency_ms: number }
+export interface CostSummary { since_days: number; totals: CostTotals; by_model: CostByModel[]; per_workflow: Array<Record<string, unknown>>; hosted_list_cost_today_inr: number; daily_hosted_budget_inr: number; price_table_version: string; escalations: EscalationStats }

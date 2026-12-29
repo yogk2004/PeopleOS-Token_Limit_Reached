@@ -1,10 +1,11 @@
 """The engine's `AgentRunner` backed by the gateway.
 
 An agent step becomes one gateway call: the step's rendered inputs (or the event, inputs and
-subject) go through the PII egress, the model answers JSON with a `confidence`, and that number
-is passed through the calibration table for this model and agent. Any gateway failure (no model,
-budget, egress refusal, bad config) returns confidence 0 with the reason, so the engine routes
-the step to a named human instead of guessing.
+subject) go through the PII egress, the router picks the cheapest capable model, the model
+answers JSON with a `confidence`, and the gateway calibrates that number against the table for
+this model and agent, escalating to a more capable model when it misses the tier's gate. Any
+gateway failure (no model, budget, egress refusal, bad config) returns confidence 0 with the
+reason, so the engine routes the step to a named human instead of guessing.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ class GatewayAgentRunner:
         payload = self._payload(step, names)
         subject = names.get("subject") or {}
         subject_names = [str(subject[k]) for k in _SUBJECT_NAME_KEYS if subject.get(k)]
-        budget_inr, workflow_id = self._run_meta(conn, run_id)
+        budget_inr, workflow_id, prior_failures = self._run_meta(conn, run_id, step_run_id)
         try:
             call = self.gateway.complete(
                 conn,
@@ -68,6 +69,8 @@ class GatewayAgentRunner:
                 task_class=str(step.params.get("task_class", "simple")),
                 subject_names=subject_names,
                 workflow_id=workflow_id,
+                calibration_task=agent.name,
+                prior_failures=prior_failures,
             )
         except KernelError as exc:
             return AgentResult(
@@ -82,15 +85,23 @@ class GatewayAgentRunner:
             raw_conf = min(max(float(raw), 0.0), 1.0) if raw is not None else 0.0
         except (TypeError, ValueError):
             raw_conf = 0.0
-        confidence, calibrated = self.gateway.calibrator.calibrate(
-            conn, call.model_key, agent.name, raw_conf
-        )
+        confidence, calibrated = call.confidence, call.calibrated
         reasoning = str(parsed.pop("reasoning", "") or "")
         output = self.gateway.egress.vault.detokenise(conn, run_id, parsed)
         if not isinstance(output, dict):
             output = {"value": output}
         output["raw_confidence"] = raw_conf
         output["calibrated"] = calibrated
+        output["_routing"] = {
+            "chosen": call.model_key,
+            "complexity": call.routing.get("complexity", {}).get("label"),
+            "preference": call.routing.get("preference"),
+            "escalations": call.escalations,
+            "failovers": call.failovers,
+            "gate": call.gate,
+            "gate_met": call.gate_met,
+            "attempts": [a.model_key for a in call.attempts if a.outcome != "skipped"],
+        }
         if call.parsed is None:
             reasoning = f"model answer was not JSON: {call.text[:200]}"
             confidence = 0.0
@@ -133,11 +144,19 @@ class GatewayAgentRunner:
         return f"{prompt}\n\n{extra}" if extra else prompt
 
     @staticmethod
-    def _run_meta(conn: psycopg.Connection[Any], run_id: str) -> tuple[float | None, str]:
+    def _run_meta(
+        conn: psycopg.Connection[Any], run_id: str, step_run_id: int
+    ) -> tuple[float | None, str, int]:
+        """The run's budget and workflow, and how many earlier attempts of this step failed
+        (a signal the complexity scorer uses to start higher)."""
         row = conn.execute(
             "select budget_inr, workflow_id from workflow_run where run_id = %s", (run_id,)
         ).fetchone()
+        attempt = conn.execute(
+            "select attempt from step_run where step_run_id = %s", (step_run_id,)
+        ).fetchone()
+        prior = max(0, int(attempt["attempt"]) - 1) if attempt and attempt["attempt"] else 0
         if not row:
-            return None, ""
+            return None, "", prior
         budget = row["budget_inr"]
-        return (float(budget) if budget is not None else None), str(row["workflow_id"] or "")
+        return (float(budget) if budget is not None else None), str(row["workflow_id"] or ""), prior

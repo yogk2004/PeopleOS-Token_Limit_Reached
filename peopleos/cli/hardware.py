@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import platform
 import re
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +12,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from peopleos.kernel.hardware import gpu_info
 from peopleos.settings import REPO_ROOT, get_settings
 
 hardware_app = typer.Typer(
@@ -36,30 +35,6 @@ def _ollama() -> Any:
 
     cfg = load_models_config()
     return OllamaProvider("ollama", cfg.providers["ollama"], env=provider_env(get_settings()))
-
-
-def gpu_info() -> dict[str, Any] | None:
-    """NVIDIA only (nvidia-smi); other GPUs report None and the check falls back to RAM."""
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        return None
-    try:
-        out = subprocess.run(
-            [exe, "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if out.returncode != 0 or not out.stdout.strip():
-        return None
-    name, total, used = [x.strip() for x in out.stdout.strip().splitlines()[0].split(",")[:3]]
-    return {
-        "name": name,
-        "vram_total_gb": round(float(total) / 1024, 2),
-        "vram_used_gb": round(float(used) / 1024, 2),
-    }
 
 
 def measure(profile_key: str) -> dict[str, Any]:

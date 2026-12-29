@@ -19,6 +19,7 @@ from peopleos.benchmark.metrics import (
     to_jsonable,
 )
 from peopleos.kernel.bootstrap import Kernel
+from peopleos.kernel.models.cost import CostMeter
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.principal import Principal
 
@@ -279,6 +280,7 @@ def summary(
                 "by_model": by_model,
                 "by_hardware_profile": by_profile,
                 "daily": daily,
+                "escalations": CostMeter.escalations(conn, days),
             },
             "governance": governance,
             "compliance": compliance,

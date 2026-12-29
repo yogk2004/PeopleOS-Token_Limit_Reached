@@ -53,6 +53,7 @@ models:
     params_b: 1.5
     quantisation: Q4_K_M
     approx_download_gb: 1.0
+    ram_gb_needed: 1.3                  # measured on the demo laptop (Ollama RSS while answering)
     context_window: 32768
     max_tokens: 600
     temperature: 0.1
@@ -69,6 +70,7 @@ models:
     params_b: 7
     quantisation: Q4_K_M
     approx_download_gb: 4.7
+    ram_gb_needed: 4.8                  # weights plus context; borderline on an 8 GB machine
     context_window: 32768
     max_tokens: 800
     temperature: 0.1
@@ -85,6 +87,7 @@ models:
     params_b: 14
     quantisation: Q4_K_M
     approx_download_gb: 9.0
+    ram_gb_needed: 9.5                  # needs a 16 GB machine
     context_window: 32768
     max_tokens: 800
     temperature: 0.1
@@ -144,6 +147,7 @@ models:
   gemini-3.5-flash-lite:
     provider: gemini
     name: gemini-3.5-flash-lite
+    quality_prior: 0.72                 # assumed until `peopleos models eval --model gemini-3.5-flash-lite` measures it
     context_window: 1048576
     max_tokens: 800
     temperature: 0.1
@@ -157,6 +161,7 @@ models:
   gemini-3.5-flash:
     provider: gemini
     name: gemini-3.5-flash
+    quality_prior: 0.82                 # assumed until measured
     context_window: 1048576
     max_tokens: 1200
     temperature: 0.1
@@ -172,6 +177,7 @@ models:
     provider: gemini
     name: gemini-3.1-pro-preview
     enabled: false                      # answered HTTP 429 "exceeded your current quota" on the free tier (2026-12-27): needs billing
+    quality_prior: 0.90                 # assumed until measured
     context_window: 1048576
     max_tokens: 1500
     temperature: 0.1
@@ -184,26 +190,54 @@ models:
     allowed_data_classes: [P0, P1, P2]
     note: "frontier option for T3 once a paid key exists; enabling it is this one-line edit"
 
-# Tiers. T0 is code (rules, no model). The hardware profile decides which local model fills T1.
-# A tier's chain is primary first, then failover in order; the gateway moves on when a model is
-# missing, rate-limited, erroring, disabled, over budget or not allowed for the data classes.
+# Tiers. T0 is code (rules, no model). A tier is a service level, not a fixed list of models:
+# `floor` is the least complexity it handles and `min_confidence` the calibrated confidence an
+# answer must reach. The router (see `routing:` below) picks the cheapest model that can run on
+# this machine and is capable of work at that complexity, and escalates to the next-cheapest
+# more capable one only when the answer misses the gate, is not JSON or is a refusal.
 tiers:
   T1:
-    description: "small model: extraction, classification, short drafts, grounded answers"
-    primary: "@profile.local_t1"          # resolved from config/hardware_profiles.yaml
-    failover: [gpt-oss-20b-groq, gemini-3.5-flash-lite]
+    description: "everyday work: extraction, classification, short drafts, grounded answers"
+    floor: simple
     min_confidence: 0.85
   T2:
-    description: "mid model: retry after a T1 miss with more context"
-    primary: gpt-oss-120b-groq
-    failover: [qwen3.8-27b-groq, gemini-3.5-flash-lite]
+    description: "a second look with more context after a T1 miss"
+    floor: moderate
     min_confidence: 0.75
   T3:
-    description: "largest available: rare multi-document conflict reasoning, only when budget remains"
-    primary: gemini-3.5-flash
-    failover: [gpt-oss-120b-groq]
+    description: "rare multi-document conflict reasoning, only when budget remains"
+    floor: complex
+    min_confidence: 0.70
     allowed_task_classes: [complex]
     note: "no frontier model is reachable on free tiers; gemini-3.1-pro-preview is defined above (disabled) for paid keys"
+
+# Cost-aware routing. Every model call goes through the router: it scores the task's complexity
+# (deterministic signals, never personal data), builds the candidate pool from the latest hardware
+# measurement (installed local models that fit in free RAM, hosted models with an API key, allowed
+# for the data classes, inside region and daily budget), estimates each candidate's cost (local:
+# compute_inr_per_second x expected seconds; hosted: list price x estimated tokens x fx) and calls
+# the cheapest capable one first. A bigger model is never used just because it is bigger.
+routing:
+  preference: balanced                 # lowest_cost | balanced | best_quality (a Models page setting in the UI)
+  max_escalations: 2                   # more capable models tried after a low-confidence, non-JSON or refused answer
+  max_failovers: 2                     # other models tried after provider errors (timeouts, 5xx, 429)
+  default_min_confidence: 0.70         # gate for a tier that sets no min_confidence
+  capability_floor:                    # least capability (measured eval accuracy, else an assumed size prior) per complexity
+    lowest_cost:  { simple: 0.00, moderate: 0.40, complex: 0.65 }
+    balanced:     { simple: 0.30, moderate: 0.55, complex: 0.75 }
+    best_quality: { simple: 0.30, moderate: 0.55, complex: 0.75 }   # same floors; candidates ordered by capability instead of cost
+  complexity:
+    task_class: { simple: 0.20, explain: 0.45, moderate: 0.50, complex: 0.80 }
+    moderate_from: 0.40                # score at which the label becomes moderate
+    complex_from: 0.70                 # score at which the label becomes complex
+    long_input_tokens: 800
+    very_long_input_tokens: 2000
+    many_items: 4                      # documents, passages, candidates or facts to compare
+    very_many_items: 9
+    large_schema_properties: 8
+  local_tokens_per_second_prior: 60    # divided by params_b for a local model nobody has measured yet (1.5B: 40 tok/s)
+  local_startup_seconds_prior: 1.5
+  hosted_seconds_prior: 2.0
 
 embeddings:
   model: BAAI/bge-small-en-v1.5        # FastEmbed (ONNX, CPU), 384 dimensions, MIT; 23 s first load incl. download (measured)

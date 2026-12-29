@@ -92,6 +92,8 @@ def family_metrics(
                   count(*) filter (where kind = 'llm') as calls,
                   count(*) filter (where kind = 'llm' and status <> 'ok') as failed_calls,
                   count(*) filter (where is_retry) as retries,
+                  count(*) filter (where kind = 'llm' and escalation) as escalated_calls,
+                  coalesce(sum(cost_inr) filter (where escalation), 0) as escalation_cost_inr,
                   coalesce(sum(tokens_in), 0) as tokens_in, coalesce(sum(tokens_out), 0) as tokens_out,
                   coalesce(sum(cost_inr), 0) as cost_inr, coalesce(sum(list_cost_inr), 0) as list_cost_inr,
                   coalesce(sum(compute_seconds), 0) as compute_seconds
@@ -102,7 +104,8 @@ def family_metrics(
     by_tier: dict[str, dict[str, float]] = {}
     by_profile: dict[str, float] = {}
     total_list = 0.0
-    calls = failed_calls = retries = 0
+    calls = failed_calls = retries = escalated_calls = 0
+    escalation_cost = 0.0
     tokens_in = tokens_out = 0
     for row in ledger:
         t = by_tier.setdefault(row["tier"], {"calls": 0, "cost_inr": 0.0, "list_cost_inr": 0.0})
@@ -115,6 +118,8 @@ def family_metrics(
         calls += int(row["calls"])
         failed_calls += int(row["failed_calls"])
         retries += int(row["retries"])
+        escalated_calls += int(row["escalated_calls"])
+        escalation_cost += float(row["escalation_cost_inr"])
         tokens_in += int(row["tokens_in"])
         tokens_out += int(row["tokens_out"])
     payloads = conn.execute(
@@ -148,6 +153,9 @@ def family_metrics(
         "model_payloads_logged": int(payloads["n"]) if payloads else 0,
         "model_calls_failed": failed_calls,
         "model_retries": retries,
+        "model_escalations": escalated_calls,
+        "model_escalation_rate": (escalated_calls / calls) if calls else None,
+        "model_escalation_cost_inr": escalation_cost,
         "tokens": {"in": tokens_in, "out": tokens_out},
         "automation": {
             "no_back_office_touch": (no_back_office / len(completed)) if completed else None,
@@ -160,6 +168,7 @@ def family_metrics(
             "runs_with_reserved_decision": len(reserved_runs),
             "reserved_rate": (len(reserved_runs) / len(runs)) if runs else None,
             "steps_retried": int(sum(int(t.get("retried_steps") or 0) for t in t_by_run.values())),
+            "model_escalation_rate": (escalated_calls / calls) if calls else None,
         },
         "cycle_time": {
             "machine_seconds": _stats(machine_s),

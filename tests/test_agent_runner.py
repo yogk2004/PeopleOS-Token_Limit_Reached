@@ -10,10 +10,18 @@ from peopleos.kernel.models.config import load_models_config
 from peopleos.kernel.models.fake import FakeProvider
 from peopleos.kernel.models.gateway import build_gateway
 from peopleos.kernel.models.providers import ProviderError
+from peopleos.kernel.models.router import Capacity
 from peopleos.kernel.pdp.governance import Governance
 from peopleos.kernel.principal import Principal
 
 pytestmark = [pytest.mark.db, pytest.mark.governance]
+LAPTOP = Capacity(
+    ram_total_gb=7.8,
+    ram_available_gb=4.0,
+    installed=frozenset({"qwen2.5:1.5b"}),
+    ollama_ok=True,
+    source="injected",
+)
 
 
 @pytest.fixture
@@ -30,6 +38,7 @@ def fake_gateway(kernel, envelope):
         envelope=envelope,
         config=cfg,
         hardware_profile="ram_4gb",
+        capacity=LAPTOP,
     )
     previous = kernel.engine.agent_runner
     kernel.engine.agent_runner = GatewayAgentRunner(gw)
@@ -98,8 +107,11 @@ def test_confident_answer_completes_the_step(kernel, people, fake_gateway):
 
 
 def test_low_confidence_routes_to_a_named_human(kernel, people, fake_gateway):
-    fakes, _gw = fake_gateway
-    fakes["ollama"].script.append({"verdict": "unclear", "confidence": 0.41})
+    """Every model in the cascade is unsure: the router escalates twice (the limit), then the
+    step goes to a named human with the model's suggestion attached, nothing decided."""
+    fakes, gw = fake_gateway
+    for f in fakes.values():
+        f.always = {"verdict": "unclear", "confidence": 0.41}
     run_id = _start(kernel, people["ravi.nair"].emp_id)
     kernel.engine.run_until_idle()
     st = _status(kernel, run_id)
@@ -109,6 +121,14 @@ def test_low_confidence_routes_to_a_named_human(kernel, people, fake_gateway):
     tasks = _tasks(kernel, run_id)
     assert tasks and tasks[0]["kind"] == "review" and tasks[0]["assignee_user_id"]
     assert tasks[0]["suggested_action"]["verdict"] == "unclear"
+    routing = step["output"]["_routing"]
+    assert routing["escalations"] == gw.config.routing.max_escalations
+    assert routing["gate_met"] is False and len(routing["attempts"]) == 3
+    with kernel.db.tx(ctx=DbContext.system()) as conn:
+        rows = conn.execute(
+            "select escalation from cost_ledger where run_id = %s order by id", (run_id,)
+        ).fetchall()
+    assert [r["escalation"] for r in rows] == [False, True, True]
 
 
 def test_no_model_available_fails_safe_to_a_human(kernel, people, fake_gateway):
@@ -131,7 +151,8 @@ def test_no_model_available_fails_safe_to_a_human(kernel, people, fake_gateway):
 
 def test_non_json_answer_is_not_trusted(kernel, people, fake_gateway):
     fakes, _gw = fake_gateway
-    fakes["ollama"].script.append("Sure, the documents look fine to me!")
+    for f in fakes.values():
+        f.always = "Sure, the documents look fine to me!"
     run_id = _start(kernel, people["ravi.nair"].emp_id)
     kernel.engine.run_until_idle()
     step = _status(kernel, run_id).step("verify")

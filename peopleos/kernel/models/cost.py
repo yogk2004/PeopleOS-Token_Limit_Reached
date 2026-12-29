@@ -75,6 +75,9 @@ class CostMeter:
         latency_ms: int | None = None,
         status: str = "ok",
         tag: str = "",
+        escalation: bool = False,
+        route_reason: str = "",
+        attempt_no: int | None = None,
     ) -> int:
         p = priced or Priced(0.0, 0.0, 0.0, 0.0, 0.0, self.config.fx_inr_per_usd)
         row = conn.execute(
@@ -82,8 +85,9 @@ class CostMeter:
                                        hosting_region, hardware_profile, tokens_in, tokens_out,
                                        price_table_version, price_in_usd_per_mtok, price_out_usd_per_mtok,
                                        fx_inr_per_usd, cost_inr, list_cost_inr, credits_used_usd,
-                                       compute_seconds, is_retry, latency_ms, status, tag)
-               values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                                       compute_seconds, is_retry, latency_ms, status, tag,
+                                       escalation, route_reason, attempt_no)
+               values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                returning id""",
             (
                 run_id or None,
@@ -110,6 +114,9 @@ class CostMeter:
                 latency_ms,
                 status,
                 tag[:200] if tag else None,
+                escalation,
+                route_reason[:200] if route_reason else None,
+                attempt_no,
             ),
         ).fetchone()
         assert row is not None
@@ -139,6 +146,8 @@ class CostMeter:
             """select count(*) as calls,
                       count(*) filter (where status <> 'ok') as errors,
                       count(*) filter (where is_retry) as retries,
+                      count(*) filter (where escalation) as escalations,
+                      coalesce(sum(cost_inr) filter (where escalation), 0) as escalation_cost_inr,
                       coalesce(sum(tokens_in), 0) as tokens_in,
                       coalesce(sum(tokens_out), 0) as tokens_out,
                       coalesce(sum(cost_inr), 0) as cost_inr,
@@ -151,6 +160,7 @@ class CostMeter:
         by_model = conn.execute(
             """select provider, model, tier, hosting_region,
                       count(*) as calls, count(*) filter (where status <> 'ok') as errors,
+                      count(*) filter (where escalation) as escalations,
                       coalesce(sum(tokens_in), 0) as tokens_in, coalesce(sum(tokens_out), 0) as tokens_out,
                       coalesce(sum(cost_inr), 0) as cost_inr, coalesce(sum(list_cost_inr), 0) as list_cost_inr,
                       coalesce(avg(latency_ms), 0) as avg_latency_ms
@@ -164,16 +174,67 @@ class CostMeter:
                       count(*) filter (where r.state = 'completed') as completed,
                       coalesce(avg(r.cost_inr) filter (where r.state = 'completed'), 0) as avg_cost_inr,
                       coalesce(sum(r.cost_inr), 0) as total_cost_inr,
-                      coalesce((select sum(l.list_cost_inr) from cost_ledger l where l.workflow_id = r.workflow_id and l.ts >= now() - %s::interval), 0) as list_cost_inr
+                      coalesce((select sum(l.list_cost_inr) from cost_ledger l where l.workflow_id = r.workflow_id and l.ts >= now() - %s::interval), 0) as list_cost_inr,
+                      coalesce((select count(*) from cost_ledger l where l.workflow_id = r.workflow_id and l.kind = 'llm' and l.ts >= now() - %s::interval), 0) as model_calls,
+                      coalesce((select count(*) from cost_ledger l where l.workflow_id = r.workflow_id and l.escalation and l.ts >= now() - %s::interval), 0) as escalations,
+                      coalesce((select sum(l.cost_inr) from cost_ledger l where l.workflow_id = r.workflow_id and l.escalation and l.ts >= now() - %s::interval), 0) as escalation_cost_inr
                  from workflow_run r where r.started_at >= now() - %s::interval
                 group by r.workflow_id order by runs desc""",
-            (interval, interval),
+            (interval, interval, interval, interval, interval),
         ).fetchall()
+        workflows = [{k: _num(v) for k, v in r.items()} for r in per_workflow]
+        for w in workflows:
+            calls = int(w.get("model_calls") or 0)
+            w["escalation_rate"] = (int(w.get("escalations") or 0) / calls) if calls else None
         return {
             "since_days": since_days,
             "totals": {k: _num(v) for k, v in dict(totals or {}).items()},
             "by_model": [{k: _num(v) for k, v in r.items()} for r in by_model],
-            "per_workflow": [{k: _num(v) for k, v in r.items()} for r in per_workflow],
+            "per_workflow": workflows,
+        }
+
+    @staticmethod
+    def escalations(conn: psycopg.Connection[Any], since_days: int = 7) -> dict[str, Any]:
+        """How often the router had to escalate and what the escalations cost, overall and per
+        workflow. An escalation is a call made because a cheaper model's answer missed the gate."""
+        interval = f"{int(since_days)} days"
+        total = conn.execute(
+            """select count(*) as calls, count(*) filter (where escalation) as escalated_calls,
+                      coalesce(sum(cost_inr) filter (where escalation), 0) as cost_inr,
+                      coalesce(sum(list_cost_inr) filter (where escalation), 0) as list_cost_inr
+                 from cost_ledger where kind = 'llm' and ts >= now() - %s::interval""",
+            (interval,),
+        ).fetchone()
+        rows = conn.execute(
+            """select coalesce(workflow_id, 'ad hoc') as workflow_id, count(*) as calls,
+                      count(*) filter (where escalation) as escalated_calls,
+                      coalesce(sum(cost_inr) filter (where escalation), 0) as cost_inr
+                 from cost_ledger where kind = 'llm' and ts >= now() - %s::interval
+                group by 1 order by escalated_calls desc, calls desc""",
+            (interval,),
+        ).fetchall()
+        calls = int(total["calls"]) if total else 0
+        escalated = int(total["escalated_calls"]) if total else 0
+        by_workflow = []
+        for r in rows:
+            c, e = int(r["calls"]), int(r["escalated_calls"])
+            by_workflow.append(
+                {
+                    "workflow_id": r["workflow_id"],
+                    "calls": c,
+                    "escalated_calls": e,
+                    "rate": (e / c) if c else None,
+                    "cost_inr": _num(r["cost_inr"]),
+                }
+            )
+        return {
+            "since_days": since_days,
+            "calls": calls,
+            "escalated_calls": escalated,
+            "rate": (escalated / calls) if calls else None,
+            "cost_inr": _num(total["cost_inr"]) if total else 0.0,
+            "list_cost_inr": _num(total["list_cost_inr"]) if total else 0.0,
+            "by_workflow": by_workflow,
         }
 
 

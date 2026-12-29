@@ -1,6 +1,7 @@
 # Optional. Delete this file if the service line needs no model (most do not).
-# An agent step sends its rendered inputs through the PII egress to the cheapest tier that works;
-# the answer carries a confidence, and an unsure answer goes to a named human (review_roles).
+# An agent step sends its rendered inputs through the PII egress to the cheapest model able to do
+# the work (the router escalates on an unsure answer); an answer still below the gate goes to a
+# named human (review_roles).
 agents:
   - name: __PACK___summariser
     account: agent:policy_helper   # a seeded agent account; add your own to peopleos/company/seed.py AGENT_ACCOUNTS

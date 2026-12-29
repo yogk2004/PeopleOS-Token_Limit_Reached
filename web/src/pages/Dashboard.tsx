@@ -116,7 +116,8 @@ export function DashboardPage() {
   const tierRows = source === "benchmark" ? sumBy(fams, "cost_by_tier") : s.cost.by_tier.map((t) => ({ label: t.tier, value: t.cost_inr, hint: `${int.format(t.calls)} model calls` }));
   const profileRows = source === "benchmark" ? sumBy(fams, "cost_by_hardware_profile") : s.cost.by_hardware_profile.map((t) => ({ label: t.hardware_profile, value: t.cost_inr, hint: `${int.format(t.calls)} model calls` }));
   const daily = s.cost.daily.map((d) => ({ x: d.day, total: d.runs, completed: d.completed }));
-  const famTable: Cell[][] = famRows.map((r) => [r.label, r.m.runs ?? 0, r.m.automation?.completed ?? r.m.completed ?? 0, inr(r.m.cost_inr?.median), inr(r.m.cost_inr?.p95), pct(r.m.automation?.no_back_office_touch), pct(r.m.automation?.no_human_touch), pct(r.m.escalation?.rate), pct(r.m.escalation?.reserved_rate), dur(r.m.cycle_time?.[cycleKey]?.median), r.m.model_calls ?? 0, r.m.semantic_cache_hits ?? 0]);
+  const famTable: Cell[][] = famRows.map((r) => [r.label, r.m.runs ?? 0, r.m.automation?.completed ?? r.m.completed ?? 0, inr(r.m.cost_inr?.median), inr(r.m.cost_inr?.p95), pct(r.m.automation?.no_back_office_touch), pct(r.m.automation?.no_human_touch), pct(r.m.escalation?.rate), pct(r.m.escalation?.reserved_rate), dur(r.m.cycle_time?.[cycleKey]?.median), r.m.model_calls ?? 0, r.m.model_calls ? `${pct(r.m.model_escalation_rate)} · ${inr(r.m.model_escalation_cost_inr ?? 0)}` : "–", r.m.semantic_cache_hits ?? 0]);
+  const esc = s.cost.escalations;
   const faded = loading;
 
   return (
@@ -198,7 +199,7 @@ export function DashboardPage() {
             <table className="w-full border-collapse text-sm">
               <thead>
                 <tr className="text-left text-xs uppercase tracking-wider text-ink-3">
-                  {["Family", "Started", "Completed", "Median ₹", "p95 ₹", "No back office", "No human", "Escalated", "Reserved", "Cycle time", "Model calls", "Cache hits"].map((h, i) => (
+                  {["Family", "Started", "Completed", "Median ₹", "p95 ₹", "No back office", "No human", "Escalated", "Reserved", "Cycle time", "Model calls", "Model escalations", "Cache hits"].map((h, i) => (
                     <th key={h} scope="col" className={cn("border-b border-line px-2 py-1.5 font-semibold whitespace-nowrap", i > 0 && "text-right")}>{h}</th>
                   ))}
                 </tr>
@@ -212,7 +213,7 @@ export function DashboardPage() {
               </tbody>
             </table>
           </div>
-          <p className="mt-2 text-[11px] text-ink-3">Cycle time is the median from start to completion on the {source === "benchmark" ? "benchmark's simulated clock, which plays candidates, managers and approvers with realistic delays" : "wall clock"}. Cache hits are helpdesk answers served from the semantic cache without a model call.</p>
+          <p className="mt-2 text-[11px] text-ink-3">Cycle time is the median from start to completion on the {source === "benchmark" ? "benchmark's simulated clock, which plays candidates, managers and approvers with realistic delays" : "wall clock"}. Model escalations are calls the router made to a more capable model after a cheaper one answered below the confidence gate, with what those calls cost. Cache hits are helpdesk answers served from the semantic cache without a model call.</p>
         </Card>
       </div>
 
@@ -296,7 +297,11 @@ export function DashboardPage() {
             <Row tone={s.safe_failure.outage_tasks ? "warn" : "neutral"} label="Outage tasks" value={int.format(s.safe_failure.outage_tasks)} hint="a system stayed down past the retries, so a person took over" />
             <Row label="Exception and conflict tasks" value={int.format(s.safe_failure.exception_tasks)} hint="the rules could not decide alone" />
             <Row tone={s.safe_failure.budget_tasks ? "warn" : "neutral"} label="Budget stops" value={int.format(s.safe_failure.budget_tasks)} hint="a run reached its INR budget and asked" />
-            <Row label="Model calls failed" value={int.format(s.safe_failure.model_calls_failed)} hint={`${int.format(s.safe_failure.model_retries)} retried on the next model in the tier`} />
+            <Row label="Model calls failed" value={int.format(s.safe_failure.model_calls_failed)} hint={`${int.format(s.safe_failure.model_retries)} failed over to the next candidate`} />
+            <Row tone={esc.escalated_calls ? "warn" : "ok"} label="Model escalations" value={pct(esc.rate)} hint={esc.calls ? `${int.format(esc.escalated_calls)} of ${int.format(esc.calls)} model calls went to a more capable model after a weak answer · ${inr(esc.cost_inr)} spent on them` : "no model call in this window"} />
+            {esc.by_workflow.filter((w) => w.escalated_calls > 0).slice(0, 4).map((w) => (
+              <Row key={w.workflow_id} label={`· ${w.workflow_id}`} value={pct(w.rate)} hint={`${int.format(w.escalated_calls)} of ${int.format(w.calls)} calls · ${inr(w.cost_inr)}`} />
+            ))}
             {source === "benchmark" && bench?.faults_injected && (
               <Row label="Faults injected by the benchmark" value={Object.values(bench.faults_injected).reduce((a, b) => a + b, 0).toString()} hint={Object.entries(bench.faults_injected).map(([k, v]) => `${v} ${k}`).join(", ")} />
             )}

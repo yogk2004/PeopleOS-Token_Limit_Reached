@@ -11,13 +11,37 @@ import { DocsLink } from "../components/DocsLink";
 import { EmptyState } from "../components/EmptyState";
 import { Input, Select } from "../components/Field";
 import { StatTile } from "../components/StatTile";
-import { api, fmtDateTime, type CostSummary, type ModelConfig, type PayloadDetail, type PayloadRow } from "../lib/api";
+import {
+  api,
+  fmtDateTime,
+  type CostSummary,
+  type ModelConfig,
+  type ModelTierEntry,
+  type PayloadDetail,
+  type PayloadRow,
+  type ResponseSummary,
+  type RoutingLog,
+} from "../lib/api";
+import { cn } from "../lib/cn";
 
 const LIMITS = [
   { value: "50", label: "Last 50 calls" },
   { value: "200", label: "Last 200 calls" },
   { value: "500", label: "Last 500 calls" },
 ];
+const PREFERENCE_LABEL: Record<string, string> = {
+  lowest_cost: "lowest cost",
+  balanced: "balanced",
+  best_quality: "best quality",
+};
+const OUTCOME_TONE: Record<string, "ok" | "warn" | "danger" | "neutral" | "info"> = {
+  ok: "ok",
+  low_confidence: "warn",
+  invalid: "warn",
+  refusal: "warn",
+  error: "danger",
+  skipped: "neutral",
+};
 
 function inr(v: number): string {
   return `₹${v.toFixed(v !== 0 && Math.abs(v) < 1 ? 4 : 2)}`;
@@ -35,6 +59,19 @@ function pretty(v: unknown): string {
   return JSON.stringify(v, null, 2);
 }
 
+function summaryOf(detail: PayloadDetail): ResponseSummary | null {
+  const raw = detail.response_summary;
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) as ResponseSummary;
+    } catch {
+      return null;
+    }
+  }
+  return raw;
+}
+
 function Fact({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
     <div>
@@ -46,6 +83,99 @@ function Fact({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
 
 const SECTION = "mb-1.5 text-xs font-semibold uppercase tracking-wider text-ink-3";
 const PRE = "max-h-96 overflow-auto rounded-md border border-line bg-surface-2 p-3 font-mono text-xs leading-relaxed";
+const TH = "py-2 pr-3 text-left text-xs font-semibold uppercase tracking-wider text-ink-3";
+
+function Capability({ value, source }: { value: number; source: string }) {
+  return (
+    <span className="num" title={source === "measured" ? "measured by peopleos models eval" : "assumed from the model's size until an eval measures it"}>
+      {value.toFixed(2)} <span className={cn("text-xs", source === "measured" ? "text-ok" : "text-ink-3")}>{source}</span>
+    </span>
+  );
+}
+
+/** The routing decision stored with a payload: complexity, the pool and every attempt. */
+export function RoutingSection({ routing }: { routing: RoutingLog }) {
+  const c = routing.complexity;
+  const live = routing.attempts.filter((a) => a.outcome !== "skipped");
+  return (
+    <section data-testid="routing-section">
+      <h3 className={SECTION}>Routing</h3>
+      <p className="text-sm">
+        Complexity <span className="num font-medium">{c.score.toFixed(2)}</span> ({c.label}) · preference {PREFERENCE_LABEL[routing.preference] ?? routing.preference} · capability floor{" "}
+        <span className="num">{routing.capability_floor.toFixed(2)}</span> · confidence gate <span className="num">{routing.gate.toFixed(2)}</span> ·{" "}
+        {routing.escalations} escalation{routing.escalations === 1 ? "" : "s"}, {routing.failovers} failover{routing.failovers === 1 ? "" : "s"} ·{" "}
+        {routing.gate_met ? <Badge tone="ok" dot>gate met</Badge> : <Badge tone="warn">below the gate: a person decides</Badge>}
+      </p>
+      <ul className="mt-1.5 list-disc pl-5 text-xs text-ink-2">
+        {c.reasons.map((r) => <li key={r}>{r}</li>)}
+      </ul>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className={TH}>#</th>
+              <th className={TH}>Model</th>
+              <th className={cn(TH, "text-right")}>Est. cost</th>
+              <th className={TH}>Capability</th>
+              <th className={TH}>Decision</th>
+            </tr>
+          </thead>
+          <tbody>
+            {routing.candidates.map((cand) => {
+              const n = routing.order.indexOf(cand.model);
+              const attempt = live.find((a) => a.model === cand.model);
+              return (
+                <tr key={cand.model} className={cn("border-t border-line", cand.model === routing.chosen && "bg-primary-soft/40")}>
+                  <td className="num py-1.5 pr-3 text-ink-3">{n >= 0 ? n + 1 : ""}</td>
+                  <td className="py-1.5 pr-3">
+                    <span className={cn(cand.model === routing.chosen && "font-semibold")}>{cand.model}</span>
+                    <span className="block text-xs text-ink-3">{cand.provider} · {cand.local ? "local" : cand.region}</span>
+                  </td>
+                  <td className="num whitespace-nowrap py-1.5 pr-3 text-right">{inr(cand.est_cost_inr)}</td>
+                  <td className="py-1.5 pr-3"><Capability value={cand.capability.value} source={cand.capability.source} /></td>
+                  <td className="py-1.5 text-xs">
+                    {attempt ? (
+                      <span>
+                        <Badge tone={OUTCOME_TONE[attempt.outcome] ?? "neutral"}>{attempt.outcome.replace("_", " ")}{attempt.confidence !== null && attempt.outcome !== "error" ? ` · ${attempt.confidence.toFixed(2)}` : ""}</Badge>
+                        <span className="ml-1.5 text-ink-2">{attempt.reason}{cand.model === routing.chosen ? " · answer kept" : ""}</span>
+                      </span>
+                    ) : cand.excluded ? (
+                      <span className="text-ink-3">out: {cand.excluded}</span>
+                    ) : cand.skipped ? (
+                      <span className="text-ink-3">skipped: {cand.skipped}</span>
+                    ) : (
+                      <span className="text-ink-3">not needed</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {routing.capacity && (
+        <p className="mt-2 text-xs text-ink-3">
+          Capacity from {routing.capacity.source}: {routing.capacity.ram_available_gb ?? "?"} GB RAM free{routing.capacity.vram_total_gb ? `, ${routing.capacity.vram_total_gb} GB VRAM` : ""}; installed locally: {routing.capacity.installed.length ? routing.capacity.installed.join(", ") : "nothing"}.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function tierStatus(m: ModelTierEntry, maxEscalations: number): ReactNode {
+  if (m.skipped_because) return <Badge tone={m.skipped_because.startsWith("capability") ? "neutral" : "warn"}>{m.skipped_because}</Badge>;
+  if (!m.enabled) return <Badge tone="neutral">disabled</Badge>;
+  if (m.order === 1) return <Badge tone="ok" dot>first choice</Badge>;
+  if (m.order && m.order - 1 > maxEscalations) {
+    return (
+      <span title={`reached only after a provider error: the escalation limit is ${maxEscalations}`}>
+        <Badge tone="neutral">after a failover only</Badge>
+      </span>
+    );
+  }
+  if (m.order) return <Badge tone="info">escalation {m.order - 1}</Badge>;
+  return <Badge tone="neutral">in pool</Badge>;
+}
 
 export function ModelInputsPage() {
   const [rows, setRows] = useState<PayloadRow[] | null>(null);
@@ -106,19 +236,24 @@ export function ModelInputsPage() {
     { key: "fields", header: "Fields sent / dropped", align: "right", render: (r) => <span className="num">{r.fields_sent} / {r.fields_dropped}</span> },
   ];
 
+  const summary = detail ? summaryOf(detail) : null;
+  const routing = summary?.routing ?? null;
+  const cap = cfg.routing.capacity;
+  const esc = costs?.escalations;
+
   return (
     <>
       <PageHeader
         eyebrow="Compliance"
         title="Model inputs"
-        lead="Every model call is logged with exactly what left: the masked payload, the fields sent, and the fields the egress guard dropped with the reason. Aadhaar, PAN, bank details, phone, address, exact salary, health data and complaint text never appear here because they never leave. Names are replaced by per-run tokens before the call."
+        lead="Every model call is logged with exactly what left: the masked payload, the fields sent, the fields the egress guard dropped with the reason, and why the router picked that model. Aadhaar, PAN, bank details, phone, address, exact salary, health data and complaint text never appear here because they never leave. Names are replaced by per-run tokens before the call."
         actions={<DocsLink file="SECURITY_AND_PRIVACY.md" anchor="model-egress">Model egress</DocsLink>}
       />
 
       {costs && (
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatTile label="Model calls" value={<span className="num">{costs.totals.calls}</span>} hint={`last ${costs.since_days} days · ${costs.totals.errors} errors · ${costs.totals.retries} retries`} />
-          <StatTile label="Tokens in / out" value={<span className="num">{costs.totals.tokens_in} / {costs.totals.tokens_out}</span>} hint="counted from provider responses" />
+          <StatTile label="Model calls" value={<span className="num">{costs.totals.calls}</span>} hint={`last ${costs.since_days} days · ${costs.totals.errors} errors · ${costs.totals.retries} failovers`} />
+          <StatTile label="Escalations" value={<span className="num">{esc?.rate === null || esc?.rate === undefined ? "–" : `${Math.round(esc.rate * 100)}%`}</span>} hint={esc && esc.calls ? `${esc.escalated_calls} of ${esc.calls} calls went to a more capable model · ${inr(esc.cost_inr)} spent on them` : "no model call yet"} />
           <StatTile label="Spent" value={<span className="num">{inr(costs.totals.cost_inr)}</span>} hint={`at list price ${inr(costs.totals.list_cost_inr)} · price table ${costs.price_table_version}`} />
           <StatTile label="Hosted today" value={<span className="num">{inr(costs.hosted_list_cost_today_inr)}</span>} hint={`daily hosted budget ${inr(costs.daily_hosted_budget_inr)}`} />
         </div>
@@ -133,34 +268,54 @@ export function ModelInputsPage() {
         <DataTable columns={columns} rows={rows} rowKey={(r) => String(r.id)} onRowClick={(r) => void open(r.id)} empty="No model has been called yet on this database. Run a workflow that needs one, or the benchmark." />
       </Card>
 
-      <Card eyebrow="Model routing" title={`Models on the ${cfg.hardware_profile} profile`} animate={false} className="mt-6">
+      <Card
+        eyebrow="Model routing"
+        title={`Who answers on the ${cfg.hardware_profile} profile`}
+        animate={false}
+        className="mt-6"
+        actions={<DocsLink file="MODELS.md" anchor="what-happens-on-a-call">How routing works</DocsLink>}
+      >
+        <p className="mb-3 text-sm text-ink-2">
+          Preference <span className="font-medium">{PREFERENCE_LABEL[cfg.routing.preference] ?? cfg.routing.preference}</span>: the cheapest model able to do work of the task's complexity goes first; a more capable one is tried only when the answer misses the tier's confidence gate, is not JSON or is a refusal, at most {cfg.routing.max_escalations} time{cfg.routing.max_escalations === 1 ? "" : "s"}. Capacity from {cap.source}: {cap.ram_available_gb ?? "?"} GB RAM free{cap.vram_total_gb ? `, ${cap.vram_total_gb} GB VRAM` : ""}; installed locally: {cap.installed.length ? cap.installed.join(", ") : "nothing"}.
+        </p>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm" data-testid="routing-table">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wider text-ink-3">
-                <th className="py-2 pr-3">Tier</th>
-                <th className="py-2 pr-3">Model</th>
-                <th className="py-2 pr-3">Hosting</th>
-                <th className="py-2 pr-3 text-right">USD per Mtok in / out</th>
-                <th className="py-2 pr-3">Price confidence</th>
-                <th className="py-2 pr-3">Licence</th>
-                <th className="py-2">Status</th>
+              <tr>
+                <th className={TH}>Tier</th>
+                <th className={TH}>#</th>
+                <th className={TH}>Model</th>
+                <th className={TH}>Hosting</th>
+                <th className={cn(TH, "text-right")}>Est. ₹ / call</th>
+                <th className={TH}>Capability</th>
+                <th className={cn(TH, "text-right")}>USD per Mtok in / out</th>
+                <th className={TH}>Licence</th>
+                <th className={TH}>Status</th>
               </tr>
             </thead>
             <tbody>
               {Object.entries(cfg.tiers).map(([tier, models]) =>
                 models.map((m, i) => (
-                  <tr key={m.key} className="border-t border-line">
-                    <td className="py-2 pr-3 font-medium">{i === 0 ? tier : ""}</td>
+                  <tr key={`${tier}-${m.key}`} className="border-t border-line">
+                    <td className="py-2 pr-3 align-top font-medium">
+                      {i === 0 ? (
+                        <span>
+                          {tier}
+                          <span className="block text-xs font-normal text-ink-3">{cfg.tier_settings[tier]?.floor} work · gate {cfg.tier_settings[tier]?.gate.toFixed(2)}</span>
+                        </span>
+                      ) : ""}
+                    </td>
+                    <td className="num py-2 pr-3 text-ink-3">{m.order ?? ""}</td>
                     <td className="py-2 pr-3">
                       {m.name}
                       <span className="block text-xs text-ink-3">{m.provider}{m.free_tier ? " · free tier (demo only)" : ""}</span>
                     </td>
                     <td className="py-2 pr-3 text-ink-2">{m.region}{m.location ? ` · ${m.location}` : ""}</td>
+                    <td className="num py-2 pr-3 text-right">{inr(m.est_cost_inr)}</td>
+                    <td className="py-2 pr-3"><Capability value={m.capability} source={m.capability_source} /></td>
                     <td className="num py-2 pr-3 text-right">{m.price_usd_per_mtok.in} / {m.price_usd_per_mtok.out}</td>
-                    <td className="py-2 pr-3 text-ink-2">{m.price_confidence}</td>
                     <td className="py-2 pr-3 text-ink-2">{m.licence}</td>
-                    <td className="py-2">{m.skipped_because ? <Badge tone="warn">{m.skipped_because}</Badge> : m.enabled ? <Badge tone="ok" dot>in use</Badge> : <Badge tone="neutral">disabled</Badge>}</td>
+                    <td className="py-2">{tierStatus(m, cfg.routing.max_escalations)}</td>
                   </tr>
                 )),
               )}
@@ -178,7 +333,7 @@ export function ModelInputsPage() {
           </div>
         </div>
         <p className="mt-3 text-xs text-ink-3">
-          Rules-only mode {cfg.rules_only ? "on: no model is called" : "off"} · ₹{cfg.fx_inr_per_usd} per USD · price table {cfg.price_table_version}. Document images are never sent to a hosted model.
+          Rules-only mode {cfg.rules_only ? "on: no model is called" : "off"} · ₹{cfg.fx_inr_per_usd} per USD · price table {cfg.price_table_version} · capability is measured accuracy on the synthetic eval sets where <code className="num">peopleos models eval</code> has run ({cfg.routing.measured_models.length} model{cfg.routing.measured_models.length === 1 ? "" : "s"}), otherwise a prior from the model's size marked assumed. Document images are never sent to a hosted model.
         </p>
       </Card>
 
@@ -199,7 +354,9 @@ export function ModelInputsPage() {
               <Fact k="Tokens in / out" v={`${detail.tokens_in} / ${detail.tokens_out}`} />
               <Fact k="Cost" v={inr(detail.cost_inr)} />
               <Fact k="Hosting" v={`${detail.hosting_region ?? "–"}${detail.hosting_location ? ` · ${detail.hosting_location}` : ""}`} />
+              {summary && summary.chosen === false && <Fact k="Outcome" v={<Badge tone="warn">answer not kept: the router escalated</Badge>} />}
             </dl>
+            {routing && <RoutingSection routing={routing} />}
             <section>
               <h3 className={SECTION}>Fields sent ({detail.fields_sent.length})</h3>
               <div className="flex flex-wrap gap-1.5">
@@ -237,7 +394,7 @@ export function ModelInputsPage() {
             </section>
             <section>
               <h3 className={SECTION}>Response summary</h3>
-              <pre className={PRE}>{pretty(detail.response_summary)}</pre>
+              <pre className={PRE}>{pretty(summary ? { ...summary, routing: undefined } : detail.response_summary)}</pre>
             </section>
           </div>
         )}
