@@ -235,14 +235,27 @@ export interface ChatReply {
   footnote: string;
   link: string | null;
 }
+export interface ChatPending { type?: string; token?: string; consumed?: boolean; expired?: boolean }
 export interface ChatMessage {
   source: "chat" | "notification";
   id: number;
+  conversation_id?: number | null;
   direction: "in" | "out";
   text: string;
-  payload: (Partial<ChatReply> & { kind?: string; intent?: string; intent_source?: string; link?: string | null; title?: string }) | null;
+  payload: (Partial<ChatReply> & { kind?: string; intent?: string; intent_source?: string; link?: string | null; title?: string; pending?: ChatPending | null }) | null;
   channel: string;
   created_at: string;
+}
+/** One visit to Chat (web) or one stretch of messages on Slack/Teams; closed ones are the History. */
+export interface Conversation {
+  id: number;
+  channel: string;
+  title: string | null;
+  started_at: string;
+  last_message_at: string;
+  ended_at: string | null;
+  status: "active" | "closed";
+  message_count?: number;
 }
 export interface ChannelLink { channel: string; external_id: string; display: string | null; verified_by: string; linked_at: string }
 

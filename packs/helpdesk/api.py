@@ -112,9 +112,12 @@ def ask_question(
             raise HTTPException(403, d.reason)
     with k.db.tx(ctx=DbContext.system()) as conn:
         if record_message:
+            conversation_id = k.registry.load_module("helpdesk", "skills.py").conversation_for(
+                conn, p.user_id, channel
+            )
             conn.execute(
-                "insert into chat_message(user_id, channel, direction, text, payload) values (%s, %s, 'in', %s, %s)",
-                (p.user_id, channel, masked, '{"kind": "question"}'),
+                "insert into chat_message(user_id, channel, direction, text, payload, conversation_id) values (%s, %s, 'in', %s, %s, %s)",
+                (p.user_id, channel, masked, '{"kind": "question"}', conversation_id),
             )
         runs = k.engine.ingest_event(
             conn,

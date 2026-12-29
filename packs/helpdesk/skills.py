@@ -11,6 +11,35 @@ from peopleos.kernel.notify import notify, preferred_channels
 ROUTE_ROLE = {"posh": "icc_officer", "whistleblower": "compliance_lead", "grievance": "hr_head"}
 
 
+def conversation_for(conn: Any, user_id: str, channel: str) -> int:
+    """The conversation a helpdesk message belongs to: the person's active one on this channel,
+    else a new one, so an answer that arrives after they left Chat still has a place (it is
+    resumed on their next visit, or closed by the idle rule and read under History).
+
+    The lifecycle itself (closing, idling, expiring confirmations) is the concierge pack's, in
+    packs/concierge/conversations.py; the advisory-lock key is the same so the two never race
+    into a second active conversation."""
+    conn.execute(
+        "select pg_advisory_xact_lock(hashtext(%s))", (f"chat_conversation:{user_id}:{channel}",)
+    )
+    row = conn.execute(
+        "select id from chat_conversation where user_id = %s and channel = %s and status = 'active'",
+        (user_id, channel),
+    ).fetchone()
+    if row is None:
+        row = conn.execute(
+            """insert into chat_conversation(user_id, channel, title, started_at, last_message_at, status)
+               values (%s, %s, 'HR helpdesk answer', now(), now(), 'active') returning id""",
+            (user_id, channel),
+        ).fetchone()
+    else:
+        conn.execute(
+            "update chat_conversation set last_message_at = now() where id = %s", (row["id"],)
+        )
+    assert row is not None
+    return int(row["id"])
+
+
 def _emp(ctx: Any) -> str:
     return str(ctx.subject.get("emp_id") or ctx.subject.get("id") or "")
 
@@ -81,12 +110,13 @@ def reply(ctx: Any, p: dict[str, Any]) -> dict[str, Any]:
     channel = str(p.get("channel") or "web")
     if user_id:
         ctx.conn.execute(
-            "insert into chat_message(user_id, channel, direction, text, payload) values (%s, %s, 'out', %s, %s)",
+            "insert into chat_message(user_id, channel, direction, text, payload, conversation_id) values (%s, %s, 'out', %s, %s, %s)",
             (
                 user_id,
                 channel,
                 text,
                 __import__("json").dumps({"run_id": ctx.run_id, "citations": citations}),
+                conversation_for(ctx.conn, user_id, channel),
             ),
         )
         notify(

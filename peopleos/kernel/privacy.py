@@ -48,6 +48,7 @@ DEFAULT_RETENTION: dict[str, Any] = {
 # table, timestamp column, config key. Rows older than the configured days are deleted.
 AGED_TABLES: tuple[tuple[str, str, str], ...] = (
     ("chat_message", "created_at", "chat_message_days"),
+    ("chat_conversation", "last_message_at", "chat_message_days"),
     ("notification", "created_at", "notification_days"),
     ("read_access_log", "ts", "read_access_log_days"),
     ("model_payload_log", "ts", "model_payload_log_days"),
@@ -184,6 +185,12 @@ def dsar_export(
             conn,
             "select channel, direction, text, created_at from chat_message "
             "where user_id = any(%s) order by created_at",
+            (accounts,),
+        ),
+        "chat_conversations": _rows(
+            conn,
+            "select channel, title, status, started_at, last_message_at, ended_at "
+            "from chat_conversation where user_id = any(%s) order by started_at",
             (accounts,),
         ),
         "notifications": _rows(
@@ -337,6 +344,11 @@ def anonymise(
         (accounts,),
     )
     do("chat_messages_deleted", "delete from chat_message where user_id = any(%s)", (accounts,))
+    do(
+        "chat_conversations_deleted",
+        "delete from chat_conversation where user_id = any(%s)",
+        (accounts,),
+    )
     do("notifications_deleted", "delete from notification where user_id = any(%s)", (accounts,))
     do("channel_links_deleted", "delete from channel_identity where user_id = any(%s)", (accounts,))
     do("link_codes_deleted", "delete from channel_link_code where user_id = any(%s)", (accounts,))

@@ -2,6 +2,10 @@
 
 identify (done by the channel) -> sensitive check in code -> intent (commands, embeddings, then a
 small model) -> plan and confirm -> act through the engine or a named human -> answer.
+
+Every message belongs to a conversation (see conversations.py): one per visit to Chat on the web,
+one per quiet stretch on Slack or Teams. A confirmation only counts inside the conversation that
+asked for it; once that conversation is closed the confirmation has expired.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ import re
 import threading
 import time
 from collections import defaultdict, deque
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -57,6 +62,7 @@ class MessageIn(BaseModel):
     text: str = Field(default="", max_length=2000)
     action_value: str | None = Field(default=None, max_length=200)
     channel: str = Field(default="web", pattern=r"^(web|slack|teams)$")
+    conversation_id: int | None = None  # what the client shows; the server picks the active one
 
 
 def _mod(k: Kernel, file: str) -> Any:
@@ -85,6 +91,10 @@ def _intents(k: Kernel) -> tuple[list[Any], Any]:
     return _index[key]
 
 
+def _convs(k: Kernel) -> Any:
+    return _mod(k, "conversations.py")
+
+
 def _store(
     conn: psycopg.Connection[Any],
     user_id: str,
@@ -92,22 +102,27 @@ def _store(
     direction: str,
     text: str,
     payload: dict[str, Any],
+    conversation_id: int | None = None,
 ) -> int:
     row = conn.execute(
-        "insert into chat_message(user_id, channel, direction, text, payload) values (%s,%s,%s,%s,%s) returning id",
-        (user_id, channel, direction, text, json.dumps(payload, default=str)),
+        "insert into chat_message(user_id, channel, direction, text, payload, conversation_id) values (%s,%s,%s,%s,%s,%s) returning id",
+        (user_id, channel, direction, text, json.dumps(payload, default=str), conversation_id),
     ).fetchone()
     assert row is not None
     return int(row["id"])
 
 
-def _pending(conn: psycopg.Connection[Any], user_id: str) -> tuple[int, dict[str, Any]] | None:
+def _pending(
+    conn: psycopg.Connection[Any], user_id: str, conversation_id: int
+) -> tuple[int, dict[str, Any]] | None:
+    """The confirmation still waiting in this conversation, if any (at most 15 minutes old)."""
     row = conn.execute(
         """select id, payload from chat_message
-            where user_id = %s and direction = 'out' and payload->>'kind' = 'confirm'
+            where user_id = %s and conversation_id = %s and direction = 'out'
+              and payload->>'kind' = 'confirm'
               and created_at > now() - interval '15 minutes'
             order by id desc limit 1""",
-        (user_id,),
+        (user_id, conversation_id),
     ).fetchone()
     if row is None:
         return None
@@ -118,6 +133,27 @@ def _pending(conn: psycopg.Connection[Any], user_id: str) -> tuple[int, dict[str
     return int(row["id"]), dict(pending)
 
 
+def _pending_by_token(
+    conn: psycopg.Connection[Any], user_id: str, token: str
+) -> dict[str, Any] | None:
+    """Where a confirmation token came from, so an expired one can be named as such."""
+    if not token:
+        return None
+    row = conn.execute(
+        """select m.payload->'pending' as pending, c.status
+             from chat_message m left join chat_conversation c on c.id = m.conversation_id
+            where m.user_id = %s and m.direction = 'out' and m.payload->'pending'->>'token' = %s
+            order by m.id desc limit 1""",
+        (user_id, token),
+    ).fetchone()
+    if row is None:
+        return None
+    pending = (
+        row["pending"] if isinstance(row["pending"], dict) else json.loads(row["pending"] or "{}")
+    )
+    return {"pending": pending, "status": row["status"]}
+
+
 def _consume(conn: psycopg.Connection[Any], message_id: int) -> None:
     conn.execute(
         "update chat_message set payload = jsonb_set(payload, '{pending,consumed}', 'true'::jsonb) where id = %s",
@@ -126,29 +162,71 @@ def _consume(conn: psycopg.Connection[Any], message_id: int) -> None:
 
 
 def handle_message(
-    k: Kernel, p: Principal, text: str, channel: str, action_value: str | None = None
+    k: Kernel,
+    p: Principal,
+    text: str,
+    channel: str,
+    action_value: str | None = None,
+    conversation_id: int | None = None,
 ) -> OutboundMessage:
     """The whole pipeline for one message. Returns the reply; everything is stored masked."""
+    reply, _conversation = handle_message_in_conversation(
+        k, p, text, channel, action_value, conversation_id
+    )
+    return reply
+
+
+def handle_message_in_conversation(
+    k: Kernel,
+    p: Principal,
+    text: str,
+    channel: str,
+    action_value: str | None = None,
+    conversation_id: int | None = None,
+) -> tuple[OutboundMessage, dict[str, Any] | None]:
+    """`handle_message` plus the conversation the exchange was filed under.
+
+    `conversation_id` is what the client believes is current; the server decides. A message
+    always goes to the active conversation on this channel (a fresh one when the last went
+    idle). A confirmation whose conversation has since closed is refused as expired.
+    """
     if not p.is_human:
         raise HTTPException(403, "chat is for people; agents act through the engine")
     raw = (action_value or text or "").strip()
     if not raw:
-        return OutboundMessage("Say something like “leave balance” or “help”.", kind="answer")
+        return OutboundMessage("Say something like “leave balance” or “help”.", kind="answer"), None
     if _rate_limited(p.user_id):
-        return OutboundMessage("Too many messages in a minute; please wait a moment.", kind="error")
+        return (
+            OutboundMessage("Too many messages in a minute; please wait a moment.", kind="error"),
+            None,
+        )
     # a paused channel (Controls page, target type "channel") answers with the pause and nothing
     # else: no message is stored, no intent is run, the web app stays the place to look
     with k.db.tx(ctx=DbContext.system()) as conn:
         try:
             k.kill_switch.check(conn, [("channel", channel)], is_write=True)
         except KillSwitchActive as exc:
-            return OutboundMessage(
-                f"This channel is paused: {exc}. Nothing was changed. The Controls page in the web app says who paused it and why.",
-                kind="error",
-                footnote="Kill switch · channel paused · audited",
+            return (
+                OutboundMessage(
+                    f"This channel is paused: {exc}. Nothing was changed. The Controls page in the web app says who paused it and why.",
+                    kind="error",
+                    footnote="Kill switch · channel paused · audited",
+                ),
+                None,
             )
     handlers = _mod(k, "handlers.py")
     nlu = _mod(k, "nlu.py")
+    convs = _convs(k)
+
+    def _file_under(conn: psycopg.Connection[Any], at: datetime) -> dict[str, Any]:
+        """The conversation this message belongs to, decided in the transaction that stores it,
+        so a message in flight never lands in a conversation that closed a moment earlier."""
+        return dict(
+            convs.open_or_resume(
+                conn, p.user_id, channel, idle_minutes=convs.idle_minutes_of(k.settings), now=at
+            )
+        )
+
     # 2. sensitive check, in code, before anything is stored or understood
     if not action_value:
         route = k.registry.load_module("helpdesk", "screen.py").screen(raw)
@@ -157,7 +235,10 @@ def handle_message(
                 k, p, raw, route, channel
             )
             reply = handlers.complaint_reply(route, complaint_id)
+            now = datetime.now(UTC)
             with k.db.tx(ctx=DbContext.system()) as conn:
+                conversation = _file_under(conn, now)
+                conv_id = int(conversation["id"])
                 _store(
                     conn,
                     p.user_id,
@@ -165,6 +246,7 @@ def handle_message(
                     "in",
                     "[complaint withheld from chat history]",
                     {"kind": "complaint"},
+                    conv_id,
                 )
                 _store(
                     conn,
@@ -173,11 +255,16 @@ def handle_message(
                     "out",
                     reply.text,
                     {**reply.as_dict(), "intent": "complaint"},
+                    conv_id,
                 )
-            return reply
+                convs.touch(conn, conv_id, now=now)
+            return reply, conversation
     masked, _found = mask_keep_ids(raw)
     today = k.engine.clock.now().date()
+    now = datetime.now(UTC)
     with k.db.tx(ctx=DbContext.system()) as conn:
+        conversation = _file_under(conn, now)
+        conv_id = int(conversation["id"])
         _store(
             conn,
             p.user_id,
@@ -185,8 +272,10 @@ def handle_message(
             "in",
             masked,
             {"kind": "action" if action_value else "message"},
+            conv_id,
         )
-        pending = _pending(conn, p.user_id)
+        convs.touch(conn, conv_id, now=now, title_candidate=None if action_value else masked)
+        pending = _pending(conn, p.user_id, conv_id)
     # 3. intent: commands and buttons first
     intent: str | None = None
     source = "command"
@@ -198,9 +287,21 @@ def handle_message(
         name, args = cmd
         if name == "confirm":
             if pending is None or (args.get("token") and args["token"] != pending[1].get("token")):
-                reply = OutboundMessage(
-                    "There is nothing waiting for your confirmation.", kind="answer"
-                )
+                with k.db.tx(ctx=DbContext.system()) as conn:
+                    origin = _pending_by_token(conn, p.user_id, str(args.get("token") or ""))
+                if origin is not None and (
+                    origin["status"] == "closed" or origin["pending"].get("expired")
+                ):
+                    reply = OutboundMessage(
+                        "That confirmation expired when its chat ended. Nothing was submitted; "
+                        "ask again and I will prepare it afresh.",
+                        kind="error",
+                        footnote="Confirmations live only in the conversation that asked for them.",
+                    )
+                else:
+                    reply = OutboundMessage(
+                        "There is nothing waiting for your confirmation.", kind="answer"
+                    )
             else:
                 with k.db.tx(ctx=DbContext.system()) as conn:
                     _consume(conn, pending[0])
@@ -245,25 +346,26 @@ def handle_message(
             "out",
             reply.text,
             {**reply.as_dict(), "intent": intent, "intent_source": source, "pending": new_pending},
+            conv_id,
         )
-    return reply
+        convs.touch(conn, conv_id, now=datetime.now(UTC))
+    return reply, conversation
 
 
 @router.post("/chat/messages")
 def post_message(
     body: MessageIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)
 ) -> dict[str, Any]:
-    reply = handle_message(k, p, body.text, body.channel, body.action_value)
-    return {"reply": reply.as_dict()}
+    reply, conversation = handle_message_in_conversation(
+        k, p, body.text, body.channel, body.action_value, body.conversation_id
+    )
+    return {
+        "reply": reply.as_dict(),
+        "conversation_id": int(conversation["id"]) if conversation else None,
+    }
 
 
-@router.get("/chat/messages")
-def thread(
-    limit: int = 60,
-    p: Principal = Depends(human),
-    k: Kernel = Depends(kernel),
-    conn: psycopg.Connection[Any] = Depends(tx),
-) -> dict[str, Any]:
+def _allow_read(k: Kernel, conn: psycopg.Connection[Any], p: Principal, purpose: str) -> None:
     d = k.pdp.decide(
         conn,
         PolicyRequest(
@@ -271,22 +373,147 @@ def thread(
             action="read:chat",
             resource_type="chat_message",
             subject_user_id=p.user_id,
-            purpose="own chat history",
+            purpose=purpose,
         ),
     )
     if not d.allowed:
         raise HTTPException(403, d.reason)
+
+
+def _allow_write(k: Kernel, conn: psycopg.Connection[Any], p: Principal, purpose: str) -> None:
+    d = k.pdp.decide(
+        conn,
+        PolicyRequest(
+            p,
+            action="chat",
+            resource_type="chat_conversation",
+            is_write=True,
+            subject_user_id=p.user_id,
+            purpose=purpose,
+        ),
+    )
+    if not d.allowed:
+        raise HTTPException(403, d.reason)
+
+
+class ConversationIn(BaseModel):
+    channel: str = Field(default="web", pattern=r"^(web|slack|teams)$")
+
+
+@router.get("/chat/conversations")
+def conversations(
+    limit: int = 100,
+    p: Principal = Depends(human),
+    k: Kernel = Depends(kernel),
+    conn: psycopg.Connection[Any] = Depends(tx),
+) -> dict[str, Any]:
+    """Every conversation of the signed-in person, the active one first, newest next."""
+    _allow_read(k, conn, p, "own chat history")
+    convs = _convs(k)
+    return {
+        "conversations": convs.list_for(conn, p.user_id, limit=limit),
+        "idle_minutes": convs.idle_minutes_of(k.settings),
+    }
+
+
+@router.post("/chat/conversations")
+def open_conversation(
+    body: ConversationIn, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+) -> dict[str, Any]:
+    """The conversation a visit to Chat continues: the active one, or a fresh one when the last
+    went idle or was closed."""
+    convs = _convs(k)
+    with k.db.tx(ctx=p.to_db_context()) as conn:
+        _allow_write(k, conn, p, "open chat conversation")
+    with k.db.tx(ctx=DbContext.system()) as conn:
+        conversation = convs.open_or_resume(
+            conn,
+            p.user_id,
+            body.channel,
+            idle_minutes=convs.idle_minutes_of(k.settings),
+            now=datetime.now(UTC),
+        )
+    return {"conversation": conversation}
+
+
+@router.get("/chat/conversations/{conversation_id}/messages")
+def conversation_messages(
+    conversation_id: int,
+    limit: int = 500,
+    p: Principal = Depends(human),
+    k: Kernel = Depends(kernel),
+    conn: psycopg.Connection[Any] = Depends(tx),
+) -> dict[str, Any]:
+    """The read-only transcript of one of the person's own conversations."""
+    _allow_read(k, conn, p, "own chat history")
+    convs = _convs(k)
+    conversation = convs.get_for(conn, conversation_id, p.user_id)
+    if conversation is None:
+        raise HTTPException(404, "no such conversation")
+    return {
+        "conversation": conversation,
+        "messages": convs.messages_of(conn, conversation_id, limit=limit),
+    }
+
+
+@router.post("/chat/conversations/{conversation_id}/close")
+def close_conversation(
+    conversation_id: int, p: Principal = Depends(human), k: Kernel = Depends(kernel)
+) -> dict[str, Any]:
+    """Leaving Chat, signing out or closing the tab ends the conversation; any confirmation
+    still waiting in it expires. Idempotent."""
+    convs = _convs(k)
+    with k.db.tx(ctx=p.to_db_context()) as conn:
+        _allow_write(k, conn, p, "close chat conversation")
+    with k.db.tx(ctx=DbContext.system()) as conn:
+        if convs.get_for(conn, conversation_id, p.user_id) is None:
+            raise HTTPException(404, "no such conversation")
+        conversation = convs.close(
+            conn, conversation_id, user_id=p.user_id, now=datetime.now(UTC), reason="left"
+        )
+    return {"conversation": conversation}
+
+
+@router.get("/chat/messages")
+def thread(
+    limit: int = 60,
+    conversation_id: int | None = None,
+    p: Principal = Depends(human),
+    k: Kernel = Depends(kernel),
+    conn: psycopg.Connection[Any] = Depends(tx),
+) -> dict[str, Any]:
+    """The messages of one conversation: the one named, else the active web conversation.
+
+    Notifications addressed to the person that arrived since the conversation started are
+    shown alongside, so a decision made while the chat is open lands in the same thread."""
+    _allow_read(k, conn, p, "own chat history")
+    convs = _convs(k)
+    conversation = (
+        convs.get_for(conn, conversation_id, p.user_id)
+        if conversation_id is not None
+        else convs.active(conn, p.user_id, "web")
+    )
+    if conversation_id is not None and conversation is None:
+        raise HTTPException(404, "no such conversation")
+    if conversation is None:
+        return {"messages": [], "conversation": None}
     rows = conn.execute(
         """select * from (
-             select 'chat' as source, id, direction, text, payload, channel, created_at
-               from chat_message where user_id = %s
+             select 'chat' as source, id, conversation_id, direction, text, payload, channel, created_at
+               from chat_message where user_id = %s and conversation_id = %s
              union all
-             select 'notification', id, 'out', title || E'\n' || body,
+             select 'notification', id, null::bigint, 'out', title || E'\n' || body,
                     jsonb_build_object('kind', 'notification', 'title', title, 'link', link, 'card', card),
                     channel, created_at
-               from notification where user_id = %s
+               from notification where user_id = %s and created_at >= %s
            ) m order by created_at desc, id desc limit %s""",
-        (p.user_id, p.user_id, min(max(limit, 1), 200)),
+        (
+            p.user_id,
+            int(conversation["id"]),
+            p.user_id,
+            conversation["started_at"],
+            min(max(limit, 1), 200),
+        ),
     ).fetchall()
     out = []
     for r in reversed(rows):
@@ -295,4 +522,4 @@ def thread(
         if isinstance(item.get("payload"), str):
             item["payload"] = json.loads(item["payload"])
         out.append(item)
-    return {"messages": out}
+    return {"messages": out, "conversation": conversation}

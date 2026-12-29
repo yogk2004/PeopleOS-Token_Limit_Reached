@@ -73,6 +73,9 @@ class Settings(BaseSettings):
 
     github_url: str = ""
 
+    # ---- chat ----
+    chat_idle_minutes: int = 30  # a quiet chat conversation closes after this many minutes
+
     # ---- derived helpers ----
     @property
     def db_url(self) -> str:

@@ -10,6 +10,7 @@ commands to start the servers when they are not reachable.
 from __future__ import annotations
 
 import re
+import time
 from typing import TYPE_CHECKING
 
 import httpx
@@ -43,14 +44,35 @@ def _token(web_url: str, email: str) -> str:
     return str(r.json()["token"])
 
 
-def _say(web_url: str, token: str, text: str) -> None:
-    r = httpx.post(
-        f"{web_url}/api/chat/messages",
-        json={"text": text, "channel": "web"},
-        headers={"Authorization": f"Bearer {token}"},
-        timeout=30.0,
-    )
+def _say(web_url: str, token: str, text: str) -> dict[str, object]:
+    """Send one chat message through the API and return the reply, waiting out the concierge's
+    limit of 20 messages a minute per person instead of silently losing a message to it."""
+    for _ in range(40):
+        r = httpx.post(
+            f"{web_url}/api/chat/messages",
+            json={"text": text, "channel": "web"},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=30.0,
+        )
+        r.raise_for_status()
+        reply = r.json()["reply"]
+        if not str(reply["text"]).startswith("Too many messages"):
+            return dict(reply)
+        time.sleep(3)
+    raise AssertionError("the chat kept refusing messages for two minutes")
+
+
+def _fresh_conversation(web_url: str, token: str) -> None:
+    """Close the person's active web conversation so the messages seeded next start a new one
+    that no browser page from an earlier test can still close on its way out."""
+    headers = {"Authorization": f"Bearer {token}"}
+    r = httpx.get(f"{web_url}/api/chat/conversations", headers=headers, timeout=10.0)
     r.raise_for_status()
+    for c in r.json()["conversations"]:
+        if c["status"] == "active" and c["channel"] == "web":
+            httpx.post(
+                f"{web_url}/api/chat/conversations/{c['id']}/close", headers=headers, timeout=10.0
+            ).raise_for_status()
 
 
 def _inside_viewport(pg: Page, selector: str) -> None:
@@ -63,13 +85,14 @@ def _inside_viewport(pg: Page, selector: str) -> None:
 
 def test_chat_message_list_scrolls_but_the_page_does_not(page: Page, web_url: str) -> None:
     token = _token(web_url, EMPLOYEE)
-    for _ in range(20):  # 20 questions and 20 answers: at least 40 rows in the thread
+    _fresh_conversation(web_url, token)
+    for _ in range(10):  # 10 questions and 10 answers: 20 rows, far more than one screen
         _say(web_url, token, "help")
     _login(page, web_url, EMPLOYEE)
     page.goto(f"{web_url}/chat")
     page.get_by_role("heading", name="Chat").wait_for()
     page.wait_for_function(
-        "() => document.querySelectorAll('[data-testid=chat-messages] [data-message]').length >= 40"
+        "() => document.querySelectorAll('[data-testid=chat-messages] [data-message]').length >= 20"
     )
     page.wait_for_timeout(400)
     assert page.evaluate(PAGE_FITS), "the document itself must not scroll"
