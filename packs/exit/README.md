@@ -26,6 +26,12 @@ starts from the acceptance event and runs on its own clock so a slow interview n
 Rejections: a rejected acceptance ends the run with employment unchanged; a rejected release opens
 a finance exception. Every reserved step leaves a `reserved_action` row bound to the approval.
 
+Who sees what: the resignation lands in the manager's Inbox as a reserved task with step-up and
+the chain "Step 1 of 2", then in the HR business partner's; the leaver's own Inbox shows the
+request as "Waiting on Meera Rao (manager)" and the chat confirmation names the same people
+("Submitted to Meera Rao, your manager, to accept first; then <name> (HR business partner)").
+Outcome notifications carry the run id, so the Inbox folds them into the request.
+
 ## Files
 
 - `workflows/exit.yaml`, `workflows/interview.yaml`

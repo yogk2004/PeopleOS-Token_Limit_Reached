@@ -44,6 +44,15 @@ kernel); the conversation itself in `packs/concierge/`.
 Everything a person types is masked before it is stored (`chat_message`) or reaches a model.
 Complaint text is never stored in chat history. Twenty messages a minute per person.
 
+Messages are filed under conversations. A person has one active conversation per channel
+(`chat_conversation`; the web Chat and a Slack DM are two conversations), every message joins the
+active one on its channel, and a conversation that stays quiet for `CHAT_IDLE_MINUTES` (30 by
+default) is closed by the worker's sweeper, which runs every 60 seconds, or on the person's next
+message. The next message starts a fresh conversation; the old one stays readable under History
+in the web app. A confirmation button whose conversation has closed is refused as expired and
+nothing is submitted (`tests/test_chat_conversations.py::test_slack_and_web_keep_separate_conversations`,
+`::test_a_confirmation_expires_with_its_conversation`).
+
 ## Identity linking (once per channel)
 
 Two ways, both anchored on something already proven:
@@ -64,12 +73,13 @@ never exceeds the person it acts for; in chat there is no agent principal at all
 
 ## Delivery: the outbox
 
-`notify()` writes one `notification` row (web) and one `outbox` row per other channel the person
-linked (`preferred_channels`). `peopleos run channels` drains the outbox for every configured
+`notify()` writes one `notification` row, which the web app shows in the Inbox (never in Chat),
+and one `outbox` row per other channel the person linked (`preferred_channels`). `peopleos run channels` drains the outbox for every configured
 adapter (claims with `for update skip locked`, retries with exponential back-off, eight attempts),
 so an approval card, a leave decision or a handover reminder lands in Slack or Teams within the
 poll interval. `peopleos channels drain --once` does one sweep; `peopleos channels status` shows
-links and pending rows.
+links and pending rows. Links in those messages point at the web app's Inbox (`/inbox/task:<id>`
+for a task, `/inbox/request:<run>` for a request the person made), built on `WEB_BASE_URL`.
 
 ## Slack
 
@@ -114,10 +124,16 @@ No Bot Framework SDK: it is about 300 lines of httpx and PyJWT.
 
 ## Web
 
-The web channel is the API itself: `POST /api/chat/messages` with `{text}` or `{action_value}` and
-`GET /api/chat/messages` for the thread (chat rows plus the person's notifications). The Chat page
-polls every three seconds, so an answer that a worker produces later (a handbook answer, a leave
-decision) appears in the same thread.
+The web channel is the API itself. `POST /api/chat/messages` takes `{text}` or `{action_value}`
+(plus the `conversation_id` the page is showing; the server decides which conversation is active)
+and answers `{reply, conversation_id}`. `GET /api/chat/messages` returns `{messages, conversation}`
+for the active conversation: chat rows only. Tasks and notifications are not in the thread; they
+live in the Inbox (`GET /api/inbox`), and a chat reply that concerns one links to it
+(`/inbox/task:<id>`). The History tab uses `GET /api/chat/conversations`,
+`GET /api/chat/conversations/{id}/messages` (a read-only transcript), `POST /api/chat/conversations`
+(start a new one) and `POST /api/chat/conversations/{id}/close`. The Chat page polls every three
+seconds, so it notices when the sweeper closes an idle conversation; decisions and approvals arrive
+in the Inbox, whose unread badge polls every 30 seconds.
 
 ## Demo without Slack or Teams
 

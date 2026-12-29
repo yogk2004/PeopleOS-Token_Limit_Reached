@@ -7,7 +7,7 @@ make a first change without breaking the rules the platform is built on. It cove
 processes, the tests, how to reset everything, the ideas you need before you touch a pack, and what a
 reviewer will look for. If you run the stack day to day, read [Operations](OPERATIONS.md). If you
 need the map of the code, read [Architecture](ARCHITECTURE.md). Every path, command and flag below
-was checked against the repository on 2026-12-27. Commands are written as `uv run peopleos ...` so
+was checked against the repository on 2026-12-29. Commands are written as `uv run peopleos ...` so
 they work without activating the virtual environment.
 
 ## Contents
@@ -34,23 +34,29 @@ they work without activating the virtual environment.
 | Node.js | 22 or newer (`engines` in `web/package.json`) | builds and serves the React web app |
 | Docker Desktop | with Compose v2 (`docker compose`) | runs PostgreSQL 16 with pgvector and the connector mocks |
 | Git | any recent version | the repository; the CI kernel guard reads `git diff` |
-| Ollama | optional | runs the local T1 model; `peopleos hardware pull` downloads it |
+| Ollama | optional | runs the local models; `peopleos hardware pull` or `peopleos models apply` downloads them |
 
-Hardware profiles. The stack runs on one of three profiles from `config/hardware_profiles.yaml`.
-The profile picks the local T1 model and tells `peopleos hardware check` how much memory to expect.
-Set it with `HARDWARE_PROFILE` in `.env` or `peopleos hardware set <profile>`.
+Hardware profiles and the measured machine. `config/hardware_profiles.yaml` holds three profiles.
+A profile is an expectation: which local model the machine should carry and how much memory the
+whole stack needs, which `peopleos hardware check` measures the machine against. Which model
+answers a call is not the profile's decision: the router (`peopleos/kernel/models/router.py`) reads
+the latest measurement and picks the cheapest model that can run here and clears the capability
+floor for the task. Set the profile with `HARDWARE_PROFILE` in `.env` or
+`peopleos hardware set <profile>`.
 
-| Profile | Local T1 model | Expected RAM for the whole stack | `concurrency_limit` |
+| Profile | Expected local model | Expected RAM for the whole stack | `concurrency_limit` |
 |---|---|---|---|
 | `ram_4gb` | `qwen2.5-1.5b-local` | 2.3 GB | 1 |
 | `ram_8gb` | `qwen2.5-7b-local` | 6.2 GB | 2 |
 | `ram_16gb` | `qwen2.5-14b-local` | 11.0 GB | 4 |
 
-`concurrency_limit` is displayed by `peopleos hardware show`; no code enforces it today. Details,
-the measurement commands and how to switch are in [Hardware profiles](HARDWARE_PROFILES.md).
+`concurrency_limit` is displayed by `peopleos hardware show`; no code enforces it today.
+`uv run peopleos hardware plan` says which local models fit this machine (installed, downloadable,
+cannot run) and who would answer each task class now. Details, the measurement commands and how to
+switch are in [Hardware profiles](HARDWARE_PROFILES.md).
 
-Without Ollama the gateway fails over to the hosted free tiers (Groq, Gemini) when their keys are
-set, and `MODELS_RULES_ONLY=true` makes every agent step go to a human instead of a model. Read
+Without Ollama the pool holds only the hosted free tiers (Groq, Gemini) whose keys are set, and
+`MODELS_RULES_ONLY=true` makes every agent step go to a human instead of a model. Read
 [Models](MODELS.md#tiers) before you decide.
 
 ## 2. Clone and configure
@@ -100,7 +106,7 @@ yourself and never paste the value into a document or a ticket.
 | `DATABASE_URL`, `DATABASE_ADMIN_URL` | optional full connection strings; derived from the values above when unset | unset |
 | **Models** | | |
 | `OLLAMA_BASE_URL` | where the local Ollama listens | `http://127.0.0.1:11434` |
-| `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_API_KEY_2` | hosted free-tier keys; an empty key means "provider not configured" and the gateway skips it | secret, optional |
+| `GROQ_API_KEY`, `GEMINI_API_KEY`, `GEMINI_API_KEY_2` | hosted free-tier keys; a model whose key is missing is left out of the router's pool. Set them by hand, with `peopleos models key set <NAME>` (hidden prompt, one-token test call) or on the Models page; the gateway re-reads `.env` within 30 s | secret, optional |
 | `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY` | any OpenAI-compatible endpoint (vLLM, LM Studio) | optional |
 | `MODELS_RULES_ONLY` | `true`: never call a model; every agent step goes to a human | `false` |
 | `PEOPLEOS_LIVE_MODELS` | `1` lets `pytest -m model` call the real providers (uses free-tier quota) | commented out |
@@ -109,6 +115,7 @@ yourself and never paste the value into a document or a ticket.
 | `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` | Azure Bot registration for Teams | secret, optional |
 | `WEB_BASE_URL` | absolute web URL used in chat cards | empty, which means `http://127.0.0.1:WEB_PORT` |
 | `CHANNEL_LINK_BY_EMAIL` | link a Slack or Teams user to the account with the same verified e-mail | `true` |
+| `CHAT_IDLE_MINUTES` | a chat conversation that stays quiet this long is closed and moves to History; the worker checks every 60 s | `30` |
 | **Mocks** | | |
 | `MOCKS_BASE_URL` | base URL of the connector mocks | `http://127.0.0.1:8100` |
 | **Git** | | |
@@ -117,6 +124,11 @@ yourself and never paste the value into a document or a ticket.
 Names the Compose file and the mocks read that are not in `.env.example`: `OLLAMA_COMPOSE_PORT`
 and `OLLAMA_BASE_URL_IN_DOCKER` (optional `ollama` container), `KEYCLOAK_ADMIN_PASSWORD` (optional
 `keycloak` container), `MOCK_FAULT_RATE` and `MOCK_SEED` (`mocks/app.py`). They have defaults.
+
+One more gitignored file matters: `config/models.local.yaml` holds this machine's model choices
+(enabled flags, the routing preference, custom OpenAI-compatible models). The Models page and
+`peopleos models apply` write it, and `ModelsConfig.load` merges it over `config/models.yaml`, so
+the catalogue in git stays the same on every machine. `peopleos models plan` shows what it changes.
 
 ## 3. Run locally
 
@@ -152,9 +164,11 @@ API (`peopleos run api --host 127.0.0.1`) and the Vite dev server bind the same 
 4. `uv run peopleos seed` loads `companies/tbo` (people, org units, assets, leave, candidates) into
    the database. `--reset` truncates the data tables first, `--regenerate` rebuilds `people.csv`
    from `org.yaml` before loading, `--seed 42` fixes the random seed.
-5. Optional local model: `uv run peopleos hardware show`, then `uv run peopleos hardware pull`
-   downloads the profile's models through Ollama (`POST /api/pull`); it asks first unless you pass
-   `-y`. `hardware check` measures the machine and `hardware set <profile>` switches profiles.
+5. Optional local model: `uv run peopleos hardware plan` shows which local models fit this machine
+   and what each download costs in disk; `uv run peopleos hardware pull` (or `peopleos models
+   apply`) downloads them through Ollama (`POST /api/pull`) and asks first unless you pass `-y`.
+   `hardware check` measures the machine, times the installed model and stores the measurement the
+   router reads; `hardware set <profile>` switches profiles.
 6. Start the processes, one terminal each:
    `uv run peopleos run api` (`--host 127.0.0.1 --port API_PORT --reload`),
    `uv run peopleos run worker` (`--worker-id worker-1 --poll 0.5`),
@@ -173,8 +187,8 @@ flowchart LR
   A --> P[("PostgreSQL 16 + pgvector<br/>docker compose service db")]
   W["Worker<br/>peopleos run worker"] --> P
   W --> M["Mocks<br/>docker compose service mocks"]
-  W --> O["Ollama local T1"]
-  W -. failover .-> H["Groq / Gemini free tiers"]
+  W --> O["Ollama local model"]
+  W -. "escalation or failover" .-> H["Groq / Gemini free tiers"]
   C["Channels runner<br/>peopleos run channels"] --> P
   C --> S["Slack Socket Mode / Teams"]
 ```
@@ -204,7 +218,9 @@ without Slack or Teams is in [Channels](CHANNELS.md#demo-without-slack-or-teams)
 `uv run peopleos test` runs `ruff check peopleos tests mocks` and then `pytest -m "not ui"`.
 `--governance` runs only `-m governance`, `--ui` includes the Playwright tests, `--no-lint` skips
 ruff, and extra arguments go to pytest. Despite its help text it does not run mypy; run that
-yourself (below). CI runs `uv run pytest -m "not ui and not model" -q`.
+yourself (below). CI runs `uv run pytest -m "not ui and not model" -q`; on 2026-12-29 that selects
+321 of the 377 collected tests in 50 files (55 carry `ui`, 1 carries `model`), and `-m governance`
+selects 62.
 
 | Marker | Meaning | Needs |
 |---|---|---|
@@ -219,24 +235,64 @@ session, runs the migrations and seeds with `reset=True`. Never run two pytest s
 time against the same Postgres: both would own `peopleos_test`. The `scripted` fixture replaces the
 model providers with a routing fake, so the default suite calls no model.
 
-UI tests (`tests/test_ui_smoke.py`, `tests/test_ui_phase5.py`, `tests/test_ui_phase6.py`) need the
-API, the worker, the web dev server (`PEOPLEOS_WEB_URL`, default `http://127.0.0.1:5173`) and the
-mocks running, plus Chromium: `uv run playwright install chromium` once. They skip with
-instructions when a server is unreachable and write screenshots to `private/screenshots/`.
+### Test layout
 
-Lint, types and the web build:
+| Area | Files (tests collected on 2026-12-29) | What they prove |
+|---|---|---|
+| Kernel: PDP, guards, identity, crypto, audit | `tests/test_pdp.py` (28), `test_db_guards.py` (12), `test_identity.py` (4), `test_crypto.py` (3), `test_audit_chain.py` (4), `test_company.py` (4), `test_clock.py` (2) | the three enforcement layers, row-level security, step-up, the hash chain |
+| Engine and tasks | `test_engine.py` (12), `test_tasks.py` (11), `test_agent_runner.py` (4) | steps, retries, waits, human tasks, confidence gates |
+| Models | `test_gateway.py` (14), `test_router.py` (20), `test_models_config.py` (7), `test_models_admin.py` (18), `test_models_cli.py` (4), `test_providers.py` (9), `test_egress.py` (9), `test_models_live.py` (1, marker `model`) | the gateway, the cost-aware router and its cascade, hardware fit, the local override, keys and the Models page, egress |
+| PII | `test_pii_patterns.py` (5), `test_pii_leak_guard.py` (13) | the recognisers; the leak gate that CI runs on its own |
+| Chat and Inbox | `test_chat_conversations.py` (9), `test_inbox.py` (5), `test_pack_concierge.py` (11), `test_channels.py` (12) | conversations and their lifecycle, the Inbox and its soft delete, the concierge, the Slack and Teams adapters |
+| Packs | `test_pack_leave.py` (5), `test_pack_onboarding.py` (5), `test_pack_exit.py` (3), `test_pack_helpdesk.py` (4), `test_pack_hiring.py` (9) | each service line end to end, red-team cases included |
+| Rules, policies, privacy, fairness | `test_rules.py` (18), `test_policies.py` (7), `test_privacy.py` (8), `test_fairness.py` (10) | golden tests, the policy editor, DSAR and erasure, adverse impact |
+| API, dashboard, tooling | `test_api.py` (7), `test_api_people.py` (7), `test_api_dashboard.py` (3), `test_mocks.py` (4), `test_benchmark.py` (1), `test_scaffold.py` (3), `test_scenarios_cli.py` (1), `test_docs_links.py` (6) | HTTP paths, masking, the dashboard, the mocks, scaffolding, the docs link check |
+| Browser (`ui`) | `test_ui_smoke.py` (4), `test_ui_phase5.py` (4), `test_ui_phase6.py` (8), `test_ui_layout.py` (5), `test_ui_responsive.py` (12), `test_ui_chat_history.py` (1), `test_ui_inbox.py` (3), `test_ui_models.py` (2), `test_ui_screenshots.py` (16) | the real web app in Chromium: the fixed-height shell, the three widths, the Inbox, chat History, the Models page; the screenshot walk behind the product tour (see below) |
+
+The counts are from `uv run pytest --collect-only -q` per file. UI tests need the API, the worker,
+the web dev server (`PEOPLEOS_WEB_URL`, default `http://127.0.0.1:5173`) and the mocks running,
+plus Chromium: `uv run playwright install chromium` once. They skip with instructions when a server
+is unreachable and write screenshots to `private/screenshots/`.
+
+### Before you commit
+
+Run what CI runs, in this order. CI (`.github/workflows/ci.yml`) adds `peopleos db migrate` and
+`peopleos seed --reset` against a Postgres service, pip-audit (which does not block), and the PII
+leak gate `tests/test_pii_leak_guard.py` on its own.
 
 ```text
 uv run ruff check peopleos tests mocks
 uv run ruff format --check peopleos tests mocks
 uv run mypy peopleos
-cd web && npm run typecheck      # tsc -b --noEmit (same as npx tsc -b --noEmit)
-cd web && npm run build          # tsc -b && vite build
+uv run pytest -m "not ui and not model" -q
+uv run detect-secrets-hook --baseline .secrets.baseline $(git ls-files | grep -v -E 'companies/.*\.csv$|^uv\.lock$|\.(png|woff2|pdf|ico)$')
+uv run peopleos docs check          # every relative link and #anchor in docs/, README.md and private/
+cd web && npm run build             # tsc -b && vite build; npm run typecheck is tsc -b --noEmit alone
 ```
 
-CI (`.github/workflows/ci.yml`) does the same, plus `scripts/check_kernel_untouched.py` on pull
-requests, `peopleos db migrate` and `peopleos seed --reset` against a Postgres service, pip-audit,
-detect-secrets against `.secrets.baseline`, and `tests/test_pii_leak_guard.py` on its own.
+The kernel guard. On a pull request CI runs `scripts/check_kernel_untouched.py origin/<base> HEAD`:
+a diff that touches both `peopleos/kernel/` and an extension path (`packs/`, `connectors/`,
+`peopleos/channels/`, `policies/`, `companies/`) fails unless the commit message carries
+`[allow-kernel-change]`. Run `uv run python scripts/check_kernel_untouched.py origin/main HEAD`
+yourself first.
+
+### Regenerating the screenshots
+
+The images under `docs/screenshots/` come from a browser test, not from hand-made captures, so
+they match the running app. The sequence:
+
+1. `uv run peopleos seed --reset`
+2. start `uv run peopleos run api`, `uv run peopleos run worker`, `uv run peopleos run mocks` and
+   `uv run peopleos run web`, one terminal each, every one bound to 127.0.0.1
+3. `uv run pytest tests/test_ui_screenshots.py -m ui -p no:cacheprovider`
+
+The walk writes 29 images into `docs/screenshots/` under fixed lower-case names (desktop shots
+1440 px wide and 900 to 1200 px tall, phone shots 390 × 844, light theme except one dark shot) and
+the manifest `private/screenshots/screenshot_manifest.json` (file, viewport, who was signed in,
+what the shot shows). The first test files the scenario data; the others sign in and take the shots
+in file order, so `-k test_NN` reruns one shot. The test types nothing into password or key fields,
+so no secret can appear in a picture. The list of images is in
+[docs/screenshots/README.md](screenshots/README.md).
 
 ## 5. Full reset and recovery
 
@@ -249,7 +305,7 @@ detect-secrets against `.secrets.baseline`, and `tests/test_pii_leak_guard.py` o
 | Downloaded models | remove them in Ollama | re-download with `peopleos hardware pull` |
 
 `RESET_TABLES` truncates, with restart identity and cascade: retention_job_log, semantic_cache,
-doc_chunk, alert, read_access_log, chat_message, notification, outbox, pii_token_vault,
+doc_chunk, alert, read_access_log, chat_message, chat_conversation, inbox_item_state, notification, outbox, pii_token_vault,
 model_payload_log, security_event, reserved_registry_version, rule_evaluation, policy_version,
 controls, cost_ledger, audit_event, step_up_token, reserved_action, approval, human_task,
 step_run, workflow_run, event_inbox, field_reveal_log, org_config, holiday, delegation,
@@ -300,13 +356,27 @@ crash, a retry or a double click must never do a thing twice.
 
 **Runs and tasks.** A run is a `workflow_run` row and its `step_run` rows. The worker claims queued
 steps with `FOR UPDATE SKIP LOCKED` (five per tick), requeues claims older than ten minutes, fires
-timers and, every 30 seconds, sweeps tasks and reloads rule overrides. Run states: running,
+timers and, every 30 seconds, sweeps tasks and reloads rule overrides; a second thread closes chat
+conversations that have been quiet for `CHAT_IDLE_MINUTES` every 60 seconds. Run states: running,
 waiting, paused, completed, failed, cancelled. Step states: queued, claimed, waiting, human, done,
 failed, paused, skipped, compensated. Human work is a `human_task` row of kind approval, review,
-exception, outage or budget. `peopleos/kernel/tasks/service.py` lets only a human decide, only the
+exception, outage, budget or security. `peopleos/kernel/tasks/service.py` lets only a human decide, only the
 named approver, with requester, subject and approver distinct, and with a step-up token when the
 task requires one. Approvers come from `peopleos/kernel/tasks/approvers.py` (section 8). Read
 [Engine lifecycle](ARCHITECTURE.md#engine-lifecycle) for the full picture.
+
+**Conversations and the Inbox.** Chat messages belong to a `chat_conversation`
+(`migrations/010_chat_conversations.sql`): one active conversation per person and channel, closed
+after `CHAT_IDLE_MINUTES` of quiet or on request, then read-only under the History tab; a pending
+confirmation expires with its conversation. Tasks, notifications and the person's own requests are
+not chat messages: they are Inbox items (`peopleos/kernel/inbox.py`, routes in
+`peopleos/api/routers/inbox.py`; keys `task:<id>`, `notification:<id>`, `request:<run_id>`) in
+three folders, with per-person read and soft-delete state in `inbox_item_state`
+(`migrations/011_inbox.sql`). Every Inbox call passes the PDP (`read:inbox`, `inbox.update`); a
+delete hides the item for that person only and is refused with 409 while a decision is waiting on
+them. `peopleos/kernel/tasks/waiting.py` names who a task is waiting on (person and role;
+confidential routes name nobody). Links in chat replies and notifications point at `/inbox/<key>`.
+The decisions behind this are in [Architecture decisions](ARCHITECTURE_DECISIONS.md).
 
 **PDP decisions.** `peopleos/kernel/pdp/pdp.py` answers every action, reads included, with
 `ALLOW`, `REQUIRE_HUMAN` or `DENY`. Order: kill switch, then "P3 and complaint content never reach a
@@ -345,15 +415,26 @@ refuses images, and scans the final payload once more. Anything that still looks
 call closed. [ADR-007](ARCHITECTURE_DECISIONS.md#adr-007-pii-egress-is-deterministic-and-fails-closed) and
 [Model egress](SECURITY_AND_PRIVACY.md#model-egress).
 
-**Model gateway: tiers, failover, calibration.** `peopleos/kernel/models/gateway.py` reads
-`config/models.yaml`. A call names a tier; the chain is the tier's primary followed by its
-failover list, and `@profile.local_t1` resolves to the hardware profile's local model. A model is
-skipped when it is disabled, its provider has no key, it may not see the payload's data classes,
-it is outside the region allow-list in production, the daily hosted budget is spent, or it is in a
-rate-limit cooldown. Every attempt writes a `cost_ledger` row; a success writes the masked payload
-to `model_payload_log`. `peopleos/kernel/models/calibration.py` corrects a model's confidence from
-measured outcomes once it has 20 samples for a model and task. `MODELS_RULES_ONLY` or the database
-switch `models:rules_only` turns models off. Read [Models](MODELS.md#what-happens-on-a-call).
+**Model gateway and router: pool, cascade, calibration.** `peopleos/kernel/models/gateway.py`
+reads `config/models.yaml` with `config/models.local.yaml` merged over it. A call names a tier,
+which is a service level with a confidence gate and a floor task class (T1 0.85, T2 0.75, T3 0.70
+and complex work only), and a task class (`simple`, `moderate`, `complex`, `explain`; an agent step
+is `simple` unless it sets `task_class`). `peopleos/kernel/models/router.py` scores the input's
+complexity from signals only (length, item counts, schema size), then builds the pool: every
+enabled model the measured machine can run (`hardware_measurement`), whose provider has a key, that
+may see the payload's data classes, that is inside the region allow-list in production and under
+the daily hosted budget, ordered cheapest first and skipping any below the capability floor for the
+task class. A model's capability is its measured eval accuracy (`eval_run`, at least 10 examples)
+or the catalogue's `quality_prior`. The gateway calls the pool in order: an answer below the tier's
+gate escalates to the next model (at most `max_escalations`, 2), a provider error or a rate-limit
+cooldown fails over (at most `max_failovers`, 2), and the best answer so far is returned. Every
+attempt writes a `cost_ledger` row (`attempt_no`, `route_reason`, `escalation`); a success writes
+the masked payload and the routing decision to `model_payload_log`.
+`peopleos/kernel/models/calibration.py` corrects a model's confidence from measured outcomes once
+it has 20 samples for a model and task. `MODELS_RULES_ONLY` or the database switch
+`models:rules_only` turns models off. The gateway re-reads the two configuration files and `.env`
+within 30 s of a change (`maybe_reload`). Read [Models](MODELS.md#what-happens-on-a-call) and try
+`uv run peopleos models route --explain "<text>"`.
 
 **Kill switch.** `peopleos/kernel/controls.py` keeps a `controls` table with `target_type` in
 `all`, `pack`, `workflow`, `agent`, `skill`, `connector`, `channel`. The PDP reads it with a
@@ -397,7 +478,7 @@ Section 8 has the files.
 | Policy rule | none; write YAML | `policies/<area>/<rule>.yaml` or `packs/<name>/policies/...` with `rule`, quoted semver `version`, `owner`, `source`, `needs_legal_confirmation`, inputs, steps, outputs, flags, `tests` | `uv run peopleos policies check <file>`, `policies test [rule]`, `policies explain <rule> --inputs '{}'`; guide: [Policy authoring](POLICY_AUTHORING.md) |
 | Reserved entry | none; edit YAML | a new entry in `governance/reserved_decisions.yaml` with `auto_approve: never` and an approver chain | the floor entries cannot be removed (`validate_change`); a new registry version needs two distinct human approvers (`ReservedRegistry.publish` in `peopleos/kernel/pdp/registry.py`; there is no API route for it yet, `GET /api/governance` is read-only) |
 | Channel | `uv run peopleos new channel <name> [--title "..."]` | `peopleos/channels/<name>.py`, `tests/fixtures/channels/<name>_message.json`, `tests/test_channel_<name>.py` | implement `verify_signature` and `deliver`, add the secrets to `.env.example`, run the test, describe it in [Channels](CHANNELS.md#adding-a-channel) |
-| Model or provider | none; edit `config/models.yaml` | a catalogue entry and, if needed, a place in a tier's `primary` or `failover` | a new provider class goes in `peopleos/kernel/models/providers.py`, which is kernel code and needs `[allow-kernel-change]`; see [Changing providers](MODELS.md#changing-providers) |
+| Model or provider | none for a model: edit `config/models.yaml`, or on one machine `config/models.local.yaml` (written by `peopleos models apply` and by the Models page, which can also add an OpenAI-compatible endpoint as a custom model) | a catalogue entry with price, licence, `allowed_data_classes` and a `quality_prior`; the router places it by cost and measured capability, so there is no tier chain to edit | `uv run peopleos models route --explain "<text>"` shows where it lands and `uv run peopleos models eval --model <key>` measures it; a new provider class goes in `peopleos/kernel/models/providers.py`, which is kernel code and needs `[allow-kernel-change]`; see [Changing providers](MODELS.md#changing-providers) |
 
 `uv run peopleos pack list` shows what is loaded. `uv run peopleos pack check <name>` fails on
 unknown skills, agents or rules, a human task without assignees or a reserved action, a rule
@@ -482,6 +563,9 @@ Model change:
 3. `uv run peopleos models costs --since-days 7` and the daily hosted budget
    (`daily_hosted_budget_inr`) still make sense; see [Cost meter](MODELS.md#cost-meter).
 4. `uv run peopleos models list` shows the catalogue you expect; a disabled model stays disabled.
+5. `uv run peopleos models route --explain "<text>" --task-class moderate` shows the order the
+   router would try and why the other models are skipped; after `uv run peopleos models apply`,
+   `uv run peopleos models plan` answers `nothing to do`.
 
 ## 10. Versioning
 
@@ -490,7 +574,7 @@ Model change:
 | Policy rules | quoted semver in the YAML (`version: "1.2.0"`); the editor creates `policy_version` rows that move proposed, tested, approved, active (or retired, rejected) | `policy_version`; `peopleos policies versions [rule]` |
 | Reserved registry | integer `version` in `governance/reserved_decisions.yaml` (1 today); a published change is a new row and the active row wins | `reserved_registry_version`; `GET /api/governance` |
 | Workflows | `version` in the workflow YAML, copied to `workflow_run.workflow_version` when a run starts, so runs can be told apart after a change | `workflow_run` |
-| Database schema | `migrations/NNN_name.sql`, three digits, applied in name order exactly once; the next number is 010; `_grants.sql` re-runs after every batch; never edit an applied file, add a new one | `schema_migrations`; `peopleos db status` |
+| Database schema | `migrations/NNN_name.sql`, three digits, applied in name order exactly once; the next number is 013; `_grants.sql` re-runs after every batch; never edit an applied file, add a new one | `schema_migrations`; `peopleos db status` |
 | Code | `peopleos/__init__.py` is `0.1.0`; commits follow Conventional Commits: `type(scope): subject` with types `feat`, `fix`, `test`, `docs`, `style` and scopes such as `kernel`, `cli`, `web`, `packs`, `api`, `benchmark` | `git log` |
 
 ## 11. Troubleshooting
@@ -499,9 +583,12 @@ Model change:
 |---|---|---|
 | HTTP 503 `database_unavailable`; the web says "The database is not running. Run `docker compose up -d db` and try again." | the Postgres container stopped, usually after a reboot | start Docker Desktop, `docker compose up -d db`, retry; data is in the `pgdata` volume |
 | `peopleos up` says the port is used by something that is not `peopleos-db` | another Postgres or service on `POSTGRES_PORT` | set `POSTGRES_PORT` (for example 5433) in `.env` and run `peopleos up` again |
-| `ollama: model '...' is not installed; run peopleos hardware pull` | the profile's model is missing in Ollama | `uv run peopleos hardware pull`, or set a smaller profile |
-| Hosted model answers slow down or stop; `cost_ledger` shows 429 | free-tier rate limit | nothing to do: the gateway waits out the cooldown (`retry_after` or 15 s) and fails over along the tier chain; to stop model calls entirely set `MODELS_RULES_ONLY=true` or use "Switch to rules-only" on the Controls page |
+| `ollama: model '...' is not installed; run peopleos hardware pull` | the profile's model is missing in Ollama; the router leaves it out of the pool meanwhile | `uv run peopleos models apply` or `uv run peopleos hardware pull`, or set a smaller profile |
+| Hosted model answers slow down or stop; `cost_ledger` shows 429 | free-tier rate limit | nothing to do: the gateway waits out the cooldown (`retry_after` or 15 s) and moves on to the next model in the router's pool; to stop model calls entirely set `MODELS_RULES_ONLY=true` or use "Switch to rules-only" on the Controls page |
 | Writes return HTTP 423 `{"error": "paused"}` | the kill switch is on | an `hr_head` resumes on the Controls page; see [Operations](OPERATIONS.md#kill-switch) |
+| The Models page says `cannot run here: ...`, or `models plan` blocks a download | the model needs more RAM or VRAM than this machine has, more disk than is free, or its licence is not on the vetted list | `uv run peopleos hardware plan` explains the fit; pick a smaller model or free the space |
+| A chat button answers that the confirmation expired | the conversation closed after `CHAT_IDLE_MINUTES` of quiet, or was closed from History | ask again in the new conversation; nothing was submitted |
+| `DELETE /api/inbox/{key}` answers 409 | the item is a decision still waiting on you | decide it first; a delete only hides an item from your own folders |
 | pytest fails with database errors or hangs on `peopleos_test` | two pytest sessions at once, or a left-over session | wait for the other session; run one session per Postgres |
 | Files show as modified after checkout on Windows, or scripts fail on `\r` | line endings | `.gitattributes` sets `* text=auto eol=lf`; run `git add --renormalize .` after changing `core.autocrlf`, and keep editors on LF |
 | UI tests skip with "chromium not installed for Playwright" | browsers not downloaded | `uv run playwright install chromium` |

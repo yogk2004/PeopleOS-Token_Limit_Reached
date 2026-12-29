@@ -37,8 +37,8 @@ every licence that is not in the permissive set with "(check)". Last run: 2026-1
 
 | Service | Used for | Terms | Status |
 |---|---|---|---|
-| GroqCloud free tier (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) | Hosted T2 failover when the local model is unsure | Free tier, rate-limited (10 requests/min observed), US data centres, not for production | **demo-only**; synthetic data only; a paid plan is needed for real use |
-| Google AI Studio free tier (`gemini-3.5-flash-lite`, `gemini-3.5-flash`; `gemini-3.1-pro-preview` disabled) | Hosted T2/T3 failover | Unpaid tier may use prompts to improve Google products; no region guarantee | **demo-only**; synthetic data only |
+| GroqCloud free tier (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) | Hosted candidates in the router's pools for every tier: the cheapest capable choice for moderate and complex work on a 4 GB class machine, and the escalation target when the local model's answer misses the gate | Free tier, rate-limited (10 requests/min observed), US data centres, not for production | **demo-only**; synthetic data only; a paid plan is needed for real use |
+| Google AI Studio free tier (`gemini-3.5-flash-lite`, `gemini-3.5-flash`; `gemini-3.1-pro-preview` disabled) | Hosted candidates in the router's pools for every tier | Unpaid tier may use prompts to improve Google products; no region guarantee | **demo-only**; synthetic data only |
 | Slack (Socket Mode) | Chat channel | Slack API terms; app installed in your own workspace | Needs your workspace tokens in `.env` |
 | Microsoft Teams (Bot Framework) | Chat channel | Microsoft Bot Framework and Azure terms | Needs an Azure bot registration; see `docs/CHANNELS.md` |
 | GitHub | Repository hosting, in-app Docs links | GitHub terms | `GITHUB_URL` in `.env` |

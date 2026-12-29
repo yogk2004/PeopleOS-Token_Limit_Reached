@@ -64,6 +64,8 @@ export const DOCS_MENU = [
   { file: "SECURITY_AND_PRIVACY.md", label: "Security and privacy" },
   { file: "MEASUREMENT.md", label: "Measurement" },
   { file: "OPERATIONS.md", label: "Operations" },
+  { file: "MODELS.md", label: "Models" },
+  { file: "HARDWARE_PROFILES.md", label: "Hardware profiles" },
   { file: "RISKS.md", label: "Risks" },
 ];
 

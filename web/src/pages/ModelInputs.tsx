@@ -273,7 +273,7 @@ export function ModelInputsPage() {
         title={`Who answers on the ${cfg.hardware_profile} profile`}
         animate={false}
         className="mt-6"
-        actions={<DocsLink file="MODELS.md" anchor="what-happens-on-a-call">How routing works</DocsLink>}
+        actions={<DocsLink file="MODELS.md" anchor="cost-aware-routing">How routing works</DocsLink>}
       >
         <p className="mb-3 text-sm text-ink-2">
           Preference <span className="font-medium">{PREFERENCE_LABEL[cfg.routing.preference] ?? cfg.routing.preference}</span>: the cheapest model able to do work of the task's complexity goes first; a more capable one is tried only when the answer misses the tier's confidence gate, is not JSON or is a refusal, at most {cfg.routing.max_escalations} time{cfg.routing.max_escalations === 1 ? "" : "s"}. Capacity from {cap.source}: {cap.ram_available_gb ?? "?"} GB RAM free{cap.vram_total_gb ? `, ${cap.vram_total_gb} GB VRAM` : ""}; installed locally: {cap.installed.length ? cap.installed.join(", ") : "nothing"}.

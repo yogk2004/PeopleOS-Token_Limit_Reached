@@ -18,9 +18,12 @@ Fifteen journey steps, numbered in the step titles; some journey steps are two e
 | 14 | Welcome pack and e-acknowledgements | `welcome_note` (agent T1, rule fallback), `welcome_send` (skill), `await_ack` (wait) | candidate |
 | 15 | Day-30 check-in | `day30_wait`, `checkin_ask`, `checkin_wait`, `checkin_summary` (agent T1), `checkin_record` | employee reply |
 
-Model steps: three (document verification, welcome note, check-in summary). Everything else is a
-rule, a skill or a timer. Identifiers never reach a model: the API extracts document *features*
-in code (name match, identifier format, last-4 match) and only the features travel.
+Model steps: three (document verification, welcome note, check-in summary); the router picks the
+cheapest capable model for each. Everything else is a rule, a skill or a timer. Identifiers never
+reach a model: the API extracts document *features* in code (name match, identifier format,
+last-4 match) and only the features travel. Every human step is an Inbox item for the person it
+names (the HR business partner for a document review, the manager for the day-1 plan); the
+journey row and the run page show "Waiting on <name (role)>".
 
 ## Files
 
@@ -36,5 +39,6 @@ in code (name match, identifier format, last-4 match) and only the features trav
 ```
 peopleos run api            # terminal 1
 peopleos run worker         # terminal 2
-peopleos run web            # terminal 3, then Onboarding in the sidebar, "Start journey" for the pre-boarding joiner
+peopleos run web            # terminal 3, then Onboarding in the sidebar, "Start journey" for the pre-boarding joiner;
+                            # the reviewer and the manager find their steps in the Inbox
 ```

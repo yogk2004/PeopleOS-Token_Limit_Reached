@@ -5,7 +5,8 @@
 **Who this is for.** Anyone who reads a number on the Impact dashboard or in a benchmark result
 and wants to know where it came from: an evaluator checking the claims, a developer changing a
 query, an operator deciding whether a projection can be trusted. Every figure below was read from
-the repository or from `peopleos benchmark list` and `peopleos benchmark show <tag>` on 2026-12-27.
+the repository or from `peopleos benchmark list` and `peopleos benchmark show <tag>` on 2026-12-27; the
+model evaluations, the hardware measurement and the routing notes were added on 2026-12-29.
 The rule behind all of it is [ADR-009](ARCHITECTURE_DECISIONS.md#adr-009-measure-cost-do-not-estimate-it):
 measure cost, do not estimate it.
 
@@ -34,6 +35,7 @@ every input as such. Nothing is estimated unless it is marked "modelled".
 | Cost of one workflow | `workflow_run.cost_inr`, the sum of its agent steps' measured cost. Per-family median, mean and p95 are over **completed** runs only. | `peopleos/benchmark/metrics.py` (`family_metrics`) |
 | Automation rates | From `step_run.human_touch` and `human_touch_kind`: "no back-office touch" means no completed step was touched by an HR, IT or finance person (`back_office`); "no human touch" means no step was touched by anyone, including the subject and their manager. | `metrics.py` |
 | Escalation | Runs with a `human_task` of kind `exception`, `outage`, `conflict`, `budget` or `security`. Reserved decisions (`decision_id` set) are counted separately. | `metrics.py` |
+| Model escalations | `cost_ledger.escalation` is true on a call the router made because a cheaper model's answer missed the tier's confidence gate; `route_reason` and `attempt_no` say why and when. Counted per window on the dashboard (`cost.escalations`: calls, escalated calls, their INR, by workflow) and per family in a benchmark (`model_escalations`, `model_escalation_rate`, `model_escalation_cost_inr`). | `peopleos/kernel/models/cost.py` (`CostMeter.escalations`), `metrics.py` |
 | Cycle time | Machine seconds from `workflow_run.started_at` to `ended_at`; in a benchmark also simulated seconds on the harness clock, which plays people with the delays in `human_latency`. | `metrics.py`, `config/benchmark.yaml` |
 | Fixed costs | `projection.fixed_inr_per_month`: hosting, GPU, provider subscriptions. All 0 today because the demo runs on a laptop on free tiers; an input to edit when a bill exists. | `config/benchmark.yaml` |
 | Monthly volumes | `projection.monthly_volume` at 1,795 members: onboarding 27, exit 22, leave 2,154, helpdesk 1,436 per month. Inputs. | `config/benchmark.yaml` |
@@ -66,11 +68,11 @@ latest stored benchmark). Live families are the runs of `onboarding.v1`, `exit.v
 | No back-office touch, No human touch (meters) | The two rates per family | same as the tiles |
 | Model spend by tier and hardware profile | INR in the ledger grouped by `tier` and by `hardware_profile` | `cost_ledger` where `kind = 'llm'`; for a benchmark, the per-family `cost_by_tier` and `cost_by_hardware_profile` stored in its results |
 | Runs per day | Started and completed runs per day in the live window (always live, even when the source is a benchmark) | `workflow_run` grouped by day |
-| By family (table) | Started, completed, median and p95 INR, both rates, escalation, reserved share, cycle time, model calls, cache hits | the same rows; cycle time is machine seconds for live runs and simulated seconds for a benchmark; cache hits are helpdesk `reply` steps with `output.cache_hit = true` |
+| By family (table) | Started, completed, median and p95 INR, both rates, escalation, reserved share, cycle time, model calls, model escalations (share of the family's calls and the INR spent on them), cache hits | the same rows; cycle time is machine seconds for live runs and simulated seconds for a benchmark; model escalations are `cost_ledger.escalation` over the family's calls; cache hits are helpdesk `reply` steps with `output.cache_hit = true` |
 | Projection (table) | One line per family: volume (input), measured mean per run, runs measured, INR per month measured and at list price; then the fixed-cost lines and the totals | `projection()` over the live or benchmark families |
 | Governance: Every action through the policy point | Auto-approvals (always 0, by construction); kill switch state; policy decisions audited and denied; agent actions denied; reserved decisions made and open; approvals with step-up over all approvals; security events and unhandled ones; bulk-read alerts; reserved registry version | `controls` through `KillSwitch.state`; `audit_event` with action `pdp:%` and `decision = 'DENY'`, and `actor_type = 'agent'`; `human_task` with `decision_id`; `approval.step_up_verified`; `security_event`; `alert` with kind `bulk_read%`; the loaded registry version |
 | Compliance: DPDP controls in numbers | Sensitive reveals logged; record reads logged; consents on record; data-subject requests open and total; complaints routed; model payloads logged; the active data key; the last retention job | `field_reveal_log`, `read_access_log`, `consent`, `dsar_request`, `workflow_run` where `workflow_id = 'helpdesk.complaint.v1'`, `model_payload_log`, `data_key` with `retired_at is null`, `retention_job_log` |
-| Safe failure: What broke and how it stopped | Runs failed; runs paused; steps retried; outage tasks; exception and conflict tasks; budget stops; model calls failed and retried; faults injected (benchmark source only) | `workflow_run.state`; `step_run.attempt > 1`; `human_task.kind`; `cost_ledger` with `status <> 'ok'` and `is_retry`; the benchmark's stored `faults_injected` |
+| Safe failure: What broke and how it stopped | Runs failed; runs paused; steps retried; outage tasks; exception and conflict tasks; budget stops; model calls failed and retried; model escalations (calls to a more capable model after a weak answer, as a share of calls, with their INR); faults injected (benchmark source only) | `workflow_run.state`; `step_run.attempt > 1`; `human_task.kind`; `cost_ledger` with `status <> 'ok'`, `is_retry` and `escalation` (`cost.escalations` in the summary); the benchmark's stored `faults_injected` |
 | Benchmark runs: Stored results, newest first | Tag, start, providers (scripted or real), fault rate and hits, sizes, profile, projected INR per month, commit | `benchmark_run` rows, newest first, up to 50 |
 
 The page header's "How the numbers are made" link points at this section; the benchmark card's
@@ -105,11 +107,15 @@ can be used once per database; reusing a tag is refused.
 | Scripted | `peopleos benchmark run --scripted --tag <tag> [--scale 0.1]` | `RoutingFakeProvider` (`peopleos/kernel/models/fake.py`), registered under every provider name. It answers by the shape of the masked payload, in process, with no network. It still fails `fault_rate` of its calls with a retryable 503, so failover and retries run. Token counts are approximated from text length; compute seconds come from the fake's 3 ms latency; token cost is zero. |
 | Live | `peopleos benchmark run --tag <tag> [--scale 0.1]` | the real providers from `config/models.yaml`, each wrapped in `FaultyProvider`, which fails `fault_rate` of calls. Spends real free-tier credits and local compute; rate limits apply. |
 
-In both modes the gateway routes through the configured tier chains, so ledger rows carry the real
-model keys: on `ram_4gb` the T1 primary is `qwen2.5-1.5b-local`, with `gpt-oss-20b-groq` and
-`gemini-3.5-flash-lite` as failover. The `faults_injected.model` counter only counts the live
-wrappers; in scripted mode the fake's own injected failures show up as `model_calls_failed` and
-`model_retries` in the family rows instead.
+In both modes the gateway routes through the router's pool, so ledger rows carry the real model
+keys. On the measured laptop the pool for simple work starts with `qwen2.5-1.5b-local` and continues
+with the hosted models cheapest first (`gpt-oss-20b-groq`, `gpt-oss-120b-groq`,
+`gemini-3.5-flash-lite`, `qwen3.8-27b-groq`, `gemini-3.5-flash`); a failed call moves on to the
+next one and an answer under the tier's confidence gate escalates to the next, more capable one, at
+most twice each. The runs of 2026-12-27 below predate the router and used that build's fixed T1
+chain (`qwen2.5-1.5b-local`, then `gpt-oss-20b-groq`, then `gemini-3.5-flash-lite`). The
+`faults_injected.model` counter only counts the live wrappers; in scripted mode the fake's own
+injected failures show up as `model_calls_failed` and `model_retries` in the family rows instead.
 
 ### What a result contains and where it is stored
 
@@ -117,7 +123,7 @@ wrappers; in scripted mode the fake's own injected failures show up as `model_ca
 (the folder is gitignored) and upserts the same document, minus the run ids, into the
 `benchmark_run` table (`migrations/008_benchmark.sql`: tag, started and ended, hardware profile,
 scripted flag, fault rate, sizes, the config it ran under, results, git sha). The dashboard reads
-the table; `peopleos benchmark show <tag>` prints the headline lines; `peopleos benchmark export
+the table; `peopleos benchmark show <tag>` prints the headline lines (per family: runs, done, INR median, mean and p95, both automation rates, escalation and reserved shares, model calls, `model esc.` and `esc. INR`); `peopleos benchmark export
 <tag>` writes the stored copy to a file.
 
 | Key | Content |
@@ -125,7 +131,7 @@ the table; `peopleos benchmark show <tag>` prints the headline lines; `peopleos 
 | `tag`, `seed`, `scripted`, `fault_rate`, `sizes_requested`, `hardware_profile`, `started_at`, `ended_at`, `git_sha` | the run's identity and configuration |
 | `human_actions_played`, `timer_advances` | how many times the harness acted as a person and how often it jumped the clock to a waiting timer |
 | `faults_injected` | `connector` (from the mock's call log) and `model` (from the live wrappers) |
-| `families.<family>` | `runs`, `by_state`, `completed`; `cost_inr` (n, median, mean, p95, max, total); `list_cost_inr_total`; `cost_by_tier`; `cost_by_hardware_profile`; `models` (tier, provider, model, calls, cost); `model_calls`, `model_payloads_logged`, `model_calls_failed`, `model_retries`; `tokens`; `automation` (`no_back_office_touch`, `no_human_touch`, `completed`); `escalation` (`runs_with_exception_or_outage`, `rate`, `runs_with_reserved_decision`, `reserved_rate`, `steps_retried`); `cycle_time` (`machine_seconds`, `simulated_seconds`); `semantic_cache_hits` |
+| `families.<family>` | `runs`, `by_state`, `completed`; `cost_inr` (n, median, mean, p95, max, total); `list_cost_inr_total`; `cost_by_tier`; `cost_by_hardware_profile`; `models` (tier, provider, model, calls, cost); `model_calls`, `model_payloads_logged`, `model_calls_failed`, `model_retries`, `model_escalations`, `model_escalation_rate`, `model_escalation_cost_inr`; `tokens`; `automation` (`no_back_office_touch`, `no_human_touch`, `completed`); `escalation` (`runs_with_exception_or_outage`, `rate`, `runs_with_reserved_decision`, `reserved_rate`, `steps_retried`); `cycle_time` (`machine_seconds`, `simulated_seconds`); `semantic_cache_hits` |
 | `projection` | members, one line per family, fixed costs, variable and total INR per month measured and at list price, and the note that volumes and fixed costs are inputs |
 | `modelled` | the pencil estimate: reference model, INR per call, per-run INR, assumptions |
 | `run_ids` | every run the harness started, per family (file only) |
@@ -152,7 +158,9 @@ bin at 0.33. The same measured accuracy appears as `eval_accuracy.doc_verifier: 
 run.** The onboarding workflow's `verify_docs` step (`packs/onboarding/workflows/onboarding.yaml`)
 is an agent step with `confidence_threshold: 0.85` and `review_roles: [hr_bp]`. In a scripted run
 the fake answers with `confidence: 0.93`, but the call is booked against the model that answered
-it, normally the profile's T1 primary `qwen2.5-1.5b-local`, and the calibrator
+it: in those runs the then-fixed T1 primary `qwen2.5-1.5b-local` (since 2026-12-29 the router
+picks the cheapest model in the pool that clears the floor for the step's task class, which for
+`simple` agent steps on the measured laptop is the same model), and the calibrator
 (`peopleos/kernel/models/agent_runner.py`, keyed by that model and the agent name) applies its
 curve: 0.93 falls in the 0.9 to 1.0 bin, so the calibrated confidence becomes about 0.43
 ((9 + 1) / (21 + 2)). That is below 0.85, so the engine opens a `review` task for the HR business
@@ -267,7 +275,7 @@ What the counts mean:
   the questions, so such collisions are expected. All per-family rates are over the runs that
   started.
 * **Failed model calls are the fake's own faults.** The fake fails 10 % of calls with a retryable
-  503, and the gateway retried each one on the next model in the T1 chain. That is why 36 + 7
+  503, and the gateway retried each one on the next model in that build's fixed T1 chain (the router replaced the chains on 2026-12-29). That is why 36 + 7
   onboarding calls, 15 + 2 exit calls and 5 helpdesk calls are booked against `gpt-oss-20b-groq`
   and `gemini-3.5-flash-lite` (43, 17 and 5 retries, matching `model_retries`). The same fake
   answered them, at zero token cost.
@@ -289,7 +297,7 @@ What the counts mean:
 The same configuration, repeated after the fixes, on 2026-12-27 from 09:08:50 to 09:40:57 IST
 (32 minutes 7 seconds) at commit `dd7f678`. Scripted provider, zero token cost; the mocks injected
 536 connector faults; the fake failed 81 model calls (67 onboarding, 14 exit), each retried on
-the next model of the tier-1 chain. Every journey that started completed; the harness played
+the next model of that build's fixed tier-1 chain. Every journey that started completed; the harness played
 2,156 human actions, jumped the clock to a waiting timer 10 times and left no step open.
 
 | Family | Requested | Started | Completed | INR median / mean / p95 | No back-office touch | No human touch | Escalated | Reserved | Model calls (failed) | Cache hits | Cycle time, machine median | Cycle time, simulated median |
@@ -332,6 +340,52 @@ What the counts mean:
   run), so a journey's simulated span includes rounds spent on other journeys. The machine times
   are real wall-clock spans while the engine worked through the whole batch on one laptop.
 
+### Model evaluations and the machine, 2026-12-29
+
+`peopleos models eval` was run on 2026-12-29 on the reference laptop against every enabled model,
+one call per labelled example, with the hosted calls paced by `hosted_requests_per_minute` (10).
+The rows below are read from `eval_run` (`n` is the examples answered; a set with fewer than
+`MIN_EVAL_N` = 10 answers is not a measurement). The router uses the latest row per model and task,
+averaged over the two tasks, as the model's measured capability; `peopleos models list` shows the
+same numbers in its capability column, marked `measured` or `assumed`.
+
+| Model | `doc_verifier` (correct / n) | `intent` (correct / n) | Capability used by the router |
+|---|---|---|---|
+| `qwen2.5-1.5b-local` | 0.417 (10 / 24) | 0.550 (22 / 40) | 0.48 measured |
+| `gpt-oss-20b-groq` | 0.625 (15 / 24) | 0.875 (35 / 40) | 0.75 measured |
+| `gpt-oss-120b-groq` | 0.708 (17 / 24) | 0.925 (37 / 40) | 0.82 measured |
+| `gemini-3.5-flash-lite` | 0.905 (19 / 21) | 0.972 (35 / 36) | 0.94 measured |
+| `qwen3.8-27b-groq` | 0.958 (23 / 24) | 0.975 (39 / 40) | 0.97 measured |
+| `gemini-3.5-flash` | 1.000 (7 / 7), below the 10 needed, so ignored | not run | 0.82 assumed (the catalogue prior) |
+
+What the numbers change. Under the `balanced` preference the capability floors are 0.30 for simple
+work, 0.55 for moderate work (and the chat `explain` class) and 0.75 for complex work, so on this
+laptop `qwen2.5-1.5b-local` (0.48) answers simple work only and `gpt-oss-20b-groq` (0.75) is the
+cheapest model for everything else. `uv run peopleos hardware plan` prints that table with the
+estimated cost per 1,000 calls: ₹2.06 for the local model and ₹21.60 for `gpt-oss-20b-groq` at
+list price. The local figure is the median latency of the model's successful calls in `cost_ledger`
+(2.57 s over the two logged so far) times its compute rate of ₹0.0008 per second, so it moves as
+the ledger fills; the hosted figure is the price table applied to the estimated tokens.
+
+The machine. `hardware check` #3 (2026-12-29, 11:26 UTC) measured 8.42 GB of RAM with 0.77 GB free
+at the time, 4.0 GB of VRAM, 79.3 GB of free disk and Ollama up with `qwen2.5:1.5b` installed. On
+that otherwise idle machine the installed model was timed at 79.0 tokens per second with a 5.43 s
+first token (load plus prompt evaluation) and 0.47 GB of peak RAM. Three re-checks from the Models
+page during the screenshot walk (#5, #7 and #8, 12:13 to 12:24 UTC), with the full stack, a browser
+and the tests running and 0.04 to 0.27 GB of RAM free, timed it at 56.0, 52.3 and 52.5 tokens per
+second, about 53 under load, with the model already resident (first token 0.18 to 0.42 s). The 7 B
+model is downloadable but borderline here (14 tokens per second estimated, 4.8 GB needed) and the
+14 B model cannot run (9.5 GB needed). The router's pool is built from the newest such row, and
+`hardware plan` and the Models page show the speed that row carries: measured when that check timed
+the model, otherwise an estimate labelled as such. Row #9 (12:33 UTC, a check run without
+timing) carried no timing and put the 98.5 tokens per second estimate back on screen; row #10
+(16:34 UTC, a timed `hardware check` with the four servers up and 0.84 GB of RAM free) timed the model at
+67.2 tokens per second with a 10.18 s first token, the cold load again after the 15-minute
+`keep_alive` had evicted the weights, and is the row the commands read now.
+
+No benchmark has been run with the router yet. The four stored runs predate it, so their results
+carry no escalation fields; the next run will fill `model esc.` and `esc. INR`.
+
 ### Reading across the runs
 
 * Leave costs nothing in every run because rules in code decide it; no agent step exists in
@@ -364,3 +418,6 @@ What the counts mean:
   profile, explained above, not a property of the workflow.
 * Monthly volumes (27 / 22 / 2,154 / 1,436) are assumptions about TBO's 1,795 members, stated as
   inputs on the dashboard and in `config/benchmark.yaml`.
+* The model evaluations are measured on labelled synthetic sets of 24 and 40 examples. They rank
+  the models on this laptop today and feed the router; they are not a benchmark of the models in
+  general, and a hosted set that answered fewer than 10 examples is ignored.
