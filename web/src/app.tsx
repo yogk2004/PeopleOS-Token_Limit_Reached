@@ -26,7 +26,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   if (loading) {
     return (
-      <div className="flex min-h-dvh items-center justify-center" aria-busy>
+      <div className="flex h-dvh items-center justify-center" aria-busy>
         <div className="skeleton h-10 w-64" />
       </div>
     );

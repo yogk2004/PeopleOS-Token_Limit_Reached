@@ -107,7 +107,7 @@ export function PoliciesPage() {
         actions={<DocsLink file="POLICY_AUTHORING.md" anchor="writing-policy-rules">How to write a rule</DocsLink>}
       />
       <div className="grid gap-4 xl:grid-cols-[15rem_minmax(0,1fr)_20rem]">
-        <nav aria-label="Rules" className="surface max-h-[80vh] overflow-y-auto p-3">
+        <nav aria-label="Rules" className="surface max-h-[80dvh] overflow-y-auto p-3">
           {grouped.map(([domain, list]) => (
             <div key={domain} className="mb-3">
               <div className="eyebrow mb-1 px-2">{domain}</div>
@@ -228,7 +228,7 @@ export function PoliciesPage() {
           ) : <div className="skeleton h-96" aria-busy />}
         </div>
 
-        <aside className="surface flex max-h-[80vh] flex-col p-3">
+        <aside className="surface flex max-h-[80dvh] flex-col p-3">
           <div role="tablist" className="mb-2 flex gap-1 border-b border-line text-sm">
             {(["keywords", "help"] as const).map((t) => (
               <button key={t} role="tab" type="button" aria-selected={side === t} onClick={() => setSide(t)} className={cn("-mb-px border-b-2 px-3 py-1.5 capitalize", side === t ? "border-primary font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink")}>{t === "help" ? "Help chatbot" : "Keywords"}</button>

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { EmptyState } from "./EmptyState";
 
@@ -24,7 +24,25 @@ export interface DataTableProps<T> {
   caption?: string;
 }
 
+/**
+ * A table whose header sticks to the top of the scrolling content pane. When the table is wider
+ * than its box it scrolls sideways inside its own wrapper instead of widening the page; the wrapper
+ * only becomes a scroll container in that case, because a scroll container would otherwise capture
+ * the sticky header.
+ */
 export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, loading, dense, caption }: DataTableProps<T>) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const check = () => setWide(el.scrollWidth > el.clientWidth + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [rows, columns, loading]);
   if (loading) {
     return (
       <div className="flex flex-col gap-2 p-2" aria-busy>
@@ -36,13 +54,13 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, loading
   }
   if (!rows.length) return <>{empty ?? <EmptyState title="Nothing here yet" />}</>;
   return (
-    <div className="overflow-x-auto">
+    <div ref={wrap} className={cn("w-full", wide ? "overflow-x-auto" : "overflow-visible")}>
       <table className="w-full border-collapse text-sm">
         {caption && <caption className="sr-only">{caption}</caption>}
         <thead>
           <tr className="text-left text-xs uppercase tracking-wider text-ink-3">
             {columns.map((c) => (
-              <th key={c.key} scope="col" style={{ width: c.width }} className={cn("border-b border-line px-3 py-2 font-semibold", c.align === "right" && "text-right")}>
+              <th key={c.key} scope="col" style={{ width: c.width }} className={cn("sticky top-0 z-[1] border-b border-line bg-surface px-3 py-2 font-semibold", c.align === "right" && "text-right")}>
                 {c.header}
               </th>
             ))}

@@ -1,8 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Link2, Send, Unlink } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowDown, Link2, Send, Unlink } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { PageHeader } from "../components/AppShell";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
@@ -14,7 +13,20 @@ import { cn } from "../lib/cn";
 import { fadeUp } from "../lib/motion";
 
 const QUICK = ["leave balance", "status", "tasks", "help"];
+/** Within this many pixels of the end the list counts as "at the latest message". */
+const NEAR_BOTTOM_PX = 80;
 
+function sameThread(a: ChatMessage[] | null, b: ChatMessage[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  return a.every((m, i) => m.id === b[i].id && m.source === b[i].source && m.text === b[i].text);
+}
+
+/**
+ * The chat fills the content pane: a header strip, a message list that is the only thing that
+ * scrolls, and a composer pinned at the bottom. The list follows new messages only while the reader
+ * is at the end; otherwise it keeps its position and offers "Jump to latest". The 3-second poll never
+ * re-renders, let alone scrolls, when nothing changed.
+ */
 export function ChatPage() {
   const { me } = useAuth();
   const toast = useToast();
@@ -22,12 +34,17 @@ export function ChatPage() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  const [unseen, setUnseen] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const atEndRef = useRef(true);
+  const shown = useRef(0);
+  const follow = useRef(false);
 
   const load = useCallback(async () => {
     try {
       const r = await api<{ messages: ChatMessage[] }>("/api/chat/messages", { query: { limit: 80 } });
-      setMessages(r.messages);
+      setMessages((prev) => (sameThread(prev, r.messages) ? prev : r.messages));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -41,9 +58,37 @@ export function ChatPage() {
     return () => window.clearInterval(t);
   }, [load]);
 
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [messages?.length]);
+  const scrollToEnd = useCallback((smooth = false) => {
+    const el = list.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    atEndRef.current = true;
+    setAtEnd(true);
+    setUnseen(0);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!messages) return;
+    const n = messages.length;
+    const before = shown.current;
+    shown.current = n;
+    if (n === before) return;
+    if (before === 0 || follow.current || atEndRef.current) {
+      follow.current = false;
+      scrollToEnd();
+    } else if (n > before) {
+      setUnseen((u) => u + (n - before));
+    }
+  }, [messages, scrollToEnd]);
+
+  const onScroll = () => {
+    const el = list.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    atEndRef.current = near;
+    setAtEnd(near);
+    if (near) setUnseen(0);
+  };
 
   const send = async (text?: string, action?: string) => {
     if (busy) return;
@@ -55,6 +100,7 @@ export function ChatPage() {
     try {
       await api("/api/chat/messages", { body });
       setDraft("");
+      follow.current = true;
       await load();
     } catch (e) {
       toast.error("The message was not sent", e instanceof Error ? e.message : String(e));
@@ -69,11 +115,17 @@ export function ChatPage() {
   };
 
   return (
-    <>
-      <PageHeader eyebrow="Concierge" title="Chat" lead="Ask, request and track. Entitlements come from rules, answers come from the handbook with sources, and every write is confirmed first. Reserved decisions are never completed here." />
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <Card padded={false} animate={false} className="flex min-h-[60dvh] flex-col">
-          <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite" aria-label="Conversation">
+    <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row" data-testid="chat-layout">
+      <section className="surface flex min-h-0 flex-1 flex-col" aria-label="Chat">
+        <div className="flex shrink-0 flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b border-line px-5 py-3">
+          <div>
+            <div className="eyebrow">Concierge</div>
+            <h1 className="text-xl">Chat</h1>
+          </div>
+          <p className="hidden max-w-xl text-xs text-ink-3 xl:block">Ask, request and track. Entitlements come from rules, answers come from the handbook with sources, and every write is confirmed first. Reserved decisions are never completed here.</p>
+        </div>
+        <div className="relative min-h-0 flex-1">
+          <div ref={list} onScroll={onScroll} className="h-full space-y-3 overflow-y-auto overscroll-contain p-4" aria-live="polite" aria-label="Conversation" data-testid="chat-messages">
             {messages === null && <div className="skeleton h-16 w-2/3" />}
             {messages && messages.length === 0 && !error && (
               <EmptyState title="Say hello" body="Try “leave balance”, “2 days casual leave from next Monday” or a policy question." />
@@ -81,7 +133,7 @@ export function ChatPage() {
             {error && <EmptyState title="Chat is not available" body={error} />}
             <AnimatePresence initial={false}>
               {(messages ?? []).map((m) => (
-                <motion.div key={`${m.source}-${m.id}`} variants={fadeUp} initial="hidden" animate="show" className={cn("flex", m.direction === "in" ? "justify-end" : "justify-start")}>
+                <motion.div key={`${m.source}-${m.id}`} data-message={m.direction} variants={fadeUp} initial="hidden" animate="show" className={cn("flex", m.direction === "in" ? "justify-end" : "justify-start")}>
                   {m.direction === "in" ? (
                     <div className="max-w-[75%] rounded-2xl rounded-br-sm bg-primary px-4 py-2 text-sm text-sand-0 shadow-sm">
                       <p className="whitespace-pre-wrap">{m.text}</p>
@@ -93,26 +145,41 @@ export function ChatPage() {
                 </motion.div>
               ))}
             </AnimatePresence>
-            <div ref={bottom} />
           </div>
-          <form onSubmit={submit} className="border-t border-line p-3">
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {QUICK.map((q) => (
-                <button key={q} type="button" onClick={() => void send(q)} className="rounded-full border border-line px-3 py-1 text-xs font-semibold text-ink-2 hover:bg-surface-2 hover:text-ink">
-                  {q}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <input aria-label="Message" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Message PeopleOS…" className="h-11 w-full rounded-md border border-line-strong bg-surface px-3 text-ink placeholder:text-ink-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-focus/40" />
-              <Button type="submit" loading={busy} aria-label="Send"><Send size={16} /> Send</Button>
-            </div>
-            <p className="mt-2 text-xs text-ink-3">Identifiers such as phone or PAN numbers are masked before anything is stored or sent to a model. Complaints are routed confidentially and never kept in this history.</p>
-          </form>
-        </Card>
+          <AnimatePresence>
+            {!atEnd && (
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                onClick={() => scrollToEnd(true)}
+                className="absolute bottom-3 left-1/2 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-semibold text-ink shadow-pop hover:bg-surface-2"
+              >
+                <ArrowDown size={14} /> Jump to latest{unseen > 0 ? ` (${unseen} new)` : ""}
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </div>
+        <form onSubmit={submit} className="shrink-0 border-t border-line p-3">
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {QUICK.map((q) => (
+              <button key={q} type="button" onClick={() => void send(q)} className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-ink-2 hover:bg-surface-2 hover:text-ink">
+                {q}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input aria-label="Message" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Message PeopleOS…" className="h-11 w-full rounded-md border border-line-strong bg-surface px-3 text-ink placeholder:text-ink-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-focus/40" />
+            <Button type="submit" loading={busy} aria-label="Send" className="h-11"><Send size={16} /> Send</Button>
+          </div>
+          <p className="mt-2 text-xs text-ink-3">Identifiers such as phone or PAN numbers are masked before anything is stored or sent to a model. Complaints are routed confidentially and never kept in this history.</p>
+        </form>
+      </section>
+      <aside className="hidden min-h-0 w-80 shrink-0 overflow-y-auto overscroll-contain lg:block" aria-label="Slack and Teams">
         <ChannelsPanel userName={me?.name ?? ""} />
-      </div>
-    </>
+      </aside>
+    </div>
   );
 }
 
@@ -180,7 +247,7 @@ function FactRow({ k, v }: { k: string; v: string }) {
   );
 }
 
-function ChannelsPanel({ userName }: { userName: string }) {
+export function ChannelsPanel({ userName }: { userName: string }) {
   const toast = useToast();
   const [links, setLinks] = useState<ChannelLink[] | null>(null);
   const [code, setCode] = useState<{ channel: string; code: string; expires_at: string } | null>(null);
@@ -220,7 +287,7 @@ function ChannelsPanel({ userName }: { userName: string }) {
         {(links ?? []).map((l) => (
           <li key={l.channel + l.external_id} className="flex items-center justify-between rounded-md bg-surface-2 px-3 py-2 text-sm">
             <span className="flex items-center gap-2"><Link2 size={14} /> <span className="font-semibold capitalize">{l.channel}</span> <span className="num text-xs text-ink-3">{l.external_id}</span> <Badge tone="ok">{l.verified_by}</Badge></span>
-            <button onClick={() => void unlink(l)} className="text-ink-3 hover:text-danger-700" aria-label={`Unlink ${l.channel}`}><Unlink size={14} /></button>
+            <button onClick={() => void unlink(l)} className="flex size-9 items-center justify-center rounded-md text-ink-3 hover:text-danger-700" aria-label={`Unlink ${l.channel}`}><Unlink size={14} /></button>
           </li>
         ))}
         {links && links.length === 0 && <li className="text-sm text-ink-3">Nothing linked yet.</li>}
