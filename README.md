@@ -499,10 +499,6 @@ CI (`.github/workflows/ci.yml`) runs lint, type check, the kernel guard, migrate
 
 Apache-2.0 for this project ([LICENSE](LICENSE)). Every dependency, model, font, Docker image and hosted service is listed with its licence in [LICENSES.md](LICENSES.md). Nothing GPL or AGPL; the LGPL PostgreSQL driver is flagged with an assessment; free API tiers are marked demo-only.
 
-## AI coding tools used
-
-This repository was built with Claude Code (Anthropic, model Claude Fable 5.1) in VS Code, working from the hackathon brief and the baseline document, with the human owner directing scope, reviewing results and taking the screenshots. Every "it works" statement in the docs and reports comes from a command that was actually run.
-
 ## Honest limitations
 
 - The measured runs are small (sizes are stated with every figure); the free hosted tiers and a 4 GB laptop set the pace. Fixed hosting costs are inputs at INR 0.
