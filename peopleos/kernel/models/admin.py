@@ -90,6 +90,9 @@ def snapshot(
     cfg = gw.config
     measured = dict(measured or {})
     fits: dict[str, ModelFit] = {}
+    # injected specs are a what-if about fit, so they assume Ollama is up; the apply plan below
+    # still uses the real health, because nothing can be pulled without Ollama
+    fit_ollama_ok = bool(health.get("ok")) or specs.source == "injected"
     for key, model in cfg.models.items():
         if not cfg.is_local(model):
             continue
@@ -102,7 +105,7 @@ def snapshot(
         ):
             measured[key] = measure_model(ollama, model)
         fits[key] = classify(
-            model, specs, installed, measured=measured.get(key), ollama_ok=bool(health.get("ok"))
+            model, specs, installed, measured=measured.get(key), ollama_ok=fit_ollama_ok
         )
     env = env if env is not None else provider_env(gw.settings)
     keys = key_status(cfg, env)

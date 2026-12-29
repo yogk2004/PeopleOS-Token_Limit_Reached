@@ -69,10 +69,11 @@ def measure(
         for m in local_models:
             if m.name in installed and classify(m, specs, installed, ollama_ok=True).runnable:
                 measured[m.key] = measure_model(ollama, m)
+    # A what-if (injected specs) asks whether the models would fit, so it assumes Ollama is up;
+    # a real machine without Ollama cannot run any of them, and the reason says so.
+    ollama_ok = bool(health.get("ok")) or specs.source == "injected"
     fits = [
-        classify(
-            m, specs, installed, measured=measured.get(m.key), ollama_ok=bool(health.get("ok"))
-        )
+        classify(m, specs, installed, measured=measured.get(m.key), ollama_ok=ollama_ok)
         for m in local_models
     ]
     model_ram = float(profile.expected_ram_gb.get("ollama_model", 0))
@@ -352,7 +353,7 @@ def plan(
     as_json: bool = typer.Option(False, "--json", help="machine-readable output"),
 ) -> None:
     """What fits here and who the router would pick now, without changing anything. With
-    --ram-gb/--vram-gb the figures are injected (a what-if) and say so."""
+    --ram-gb/--vram-gb the figures are injected (a what-if), say so, and assume Ollama is up."""
     from peopleos.kernel.errors import DatabaseUnavailable
     from peopleos.kernel.models.admin import (
         choices,

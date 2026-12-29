@@ -548,6 +548,33 @@ def test_hardware_plan_cli_with_injected_specs():
     assert {m["key"] for m in data["models"]} >= set(LOCALS) and data["disk_free_gb"] is not None
 
 
+def test_what_if_plan_does_not_need_ollama(monkeypatch):
+    """A what-if (--ram-gb/--vram-gb) asks whether the models would fit, so it must give the same
+    answer on a machine without Ollama (the CI runner has none); a real machine without Ollama
+    cannot run any local model and says why."""
+    from dataclasses import replace
+
+    from peopleos.cli import hardware as cli_hardware
+
+    class _Down:
+        def health(self):
+            return {"ok": False, "detail": "connection refused"}
+
+        def installed_models(self):
+            return []
+
+    monkeypatch.setattr(cli_hardware, "_ollama", lambda: _Down())
+    what_if = MachineSpecs.injected(16, vram_total_gb=8)
+    m = cli_hardware.measure("ram_4gb", specs=what_if)
+    fits = {f["key"]: f for f in m["models"]}
+    assert m["verdict"] == "ollama-unreachable"
+    assert fits["qwen2.5-14b-local"]["status"] == "downloadable"
+    assert fits["qwen2.5-1.5b-local"]["status"] == "downloadable"
+    real = cli_hardware.measure("ram_4gb", specs=replace(what_if, source="measured"))
+    assert {f["status"] for f in real["models"]} == {"cannot_run"}
+    assert all("Ollama is not reachable" in f["reason"] for f in real["models"])
+
+
 def test_models_plan_and_key_status_cli(tmp_local, tmp_env):
     r = runner.invoke(cli_app, ["models", "plan", "--json"], env=WIDE)
     assert r.exit_code == 0, r.output
