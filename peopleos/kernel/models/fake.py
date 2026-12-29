@@ -159,6 +159,19 @@ class RoutingFakeProvider(FakeProvider):
                 }
             else:
                 self.default = {"intent": "other", "confidence": 0.3, "reasoning": "scripted"}
+        elif "facts" in payload and "question" in payload:
+            facts = payload.get("facts") or []
+            first = (
+                facts[0] if isinstance(facts, list) and facts and isinstance(facts[0], dict) else {}
+            )
+            self.default = {
+                "answer": (
+                    f"Your {first.get('what', 'request')} is {first.get('state', 'in progress')}; "
+                    f"it is waiting on {first.get('waiting_on', 'nobody')}. {first.get('next', '')}"
+                ).strip(),
+                "confidence": 0.9,
+                "reasoning": "scripted",
+            }
         elif "answers" in payload:
             self.default = {
                 "sentiment": "neutral",

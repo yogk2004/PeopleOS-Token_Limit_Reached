@@ -31,7 +31,10 @@ interface LeaveRequestRow {
   plan: { leave_type?: string; leave_name?: string; from_date?: string; to_date?: string; working_days?: number } | null;
   decision: string | null;
   posted: string | null;
+  /** the named person (with role) the request waits on; null once it has ended */
   waiting_on: string | null;
+  /** the step ids still open, for the run detail */
+  waiting_step: string | null;
   human_touch: boolean | null;
 }
 
@@ -128,7 +131,7 @@ export function LeavePage() {
                 { key: "decision", header: "Decision", render: (r) => <Badge tone={r.decision === "auto_approve_by_rule" ? "ok" : r.decision === "exception" ? "warn" : "info"}>{(r.decision ?? "pending").replace(/_/g, " ")}</Badge> },
                 { key: "touch", header: "Human", render: (r) => (r.human_touch ? <Badge tone="warn">touched</Badge> : <Badge tone="ok">none</Badge>) },
                 { key: "state", header: "State", render: (r) => <StateBadge state={r.state} /> },
-                { key: "waiting", header: "Waiting on", mono: true, render: (r) => r.waiting_on ?? "–" },
+                { key: "waiting", header: "Waiting on", render: (r) => r.waiting_on ? <span className="font-semibold text-ink">{r.waiting_on}</span> : <span className="text-ink-3">–</span> },
                 { key: "started", header: "Started", mono: true, align: "right", render: (r) => fmtDateTime(r.started_at) },
               ]}
             />

@@ -13,7 +13,8 @@ agents:
         leave_request   - wants to take or book leave
         leave_balance   - asks how much leave is left
         policy_question - asks what a policy, process or entitlement is
-        status          - asks where a request or process stands
+        status          - asks for the list of their requests and where each stands
+        explain         - asks what is happening with one request or task, why it waits, what happens next
         my_tasks        - asks what they need to approve or review
         resign          - wants to resign or asks how to
         help            - greeting or asks what you can do
@@ -25,7 +26,7 @@ agents:
       type: object
       required: [intent, confidence]
       properties:
-        intent: { enum: [leave_request, leave_balance, policy_question, status, my_tasks, resign, help, other] }
+        intent: { enum: [leave_request, leave_balance, policy_question, status, explain, my_tasks, resign, help, other] }
         slots:
           type: object
           properties:

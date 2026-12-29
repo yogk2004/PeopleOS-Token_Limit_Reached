@@ -34,6 +34,7 @@ RESET_TABLES = [
     "read_access_log",
     "chat_message",
     "chat_conversation",
+    "inbox_item_state",
     "notification",
     "outbox",
     "pii_token_vault",

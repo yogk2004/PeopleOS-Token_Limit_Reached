@@ -5,6 +5,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { type Me } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { cn } from "../lib/cn";
+import { badgeText, useInbox } from "../lib/inbox";
 import { useTheme } from "../lib/theme";
 import { Badge } from "./Badge";
 import { Drawer } from "./Dialog";
@@ -71,7 +72,30 @@ export function navFor(me: Me | null): NavItem[] {
   return NAV.filter((n) => !n.roles || n.roles.some((r) => roles.has(r)));
 }
 
+/**
+ * The unread count beside "Inbox": bold pill, capped at 99+. It is hidden from the accessibility
+ * tree so the link keeps its plain name "Inbox"; the count is spoken through the link's title.
+ */
+export function UnreadBadge({ count, compact }: { count: number; compact?: boolean }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      data-testid="inbox-unread"
+      aria-hidden
+      className={cn("num inline-flex items-center justify-center rounded-full bg-primary font-bold text-sand-0", compact ? "absolute -right-0.5 -top-0.5 h-4 min-w-4 px-1 text-[10px]" : "h-5 min-w-5 px-1.5 text-xs")}
+    >
+      {badgeText(count)}
+    </span>
+  );
+}
+
+function inboxTitle(unread: number): string | undefined {
+  return unread > 0 ? `${unread} unread` : undefined;
+}
+
 export function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {
+  const { summary } = useInbox();
+  const unread = summary?.unread ?? 0;
   return (
     <ul className="flex flex-col gap-0.5">
       {items.map((n) => (
@@ -80,10 +104,12 @@ export function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate?: 
             to={n.to}
             end={n.to === "/"}
             onClick={onNavigate}
+            title={n.to === "/" ? inboxTitle(unread) : undefined}
             className={({ isActive }) => cn("flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-semibold transition-colors", isActive ? "bg-primary-soft text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
           >
             {n.icon}
             <span className="flex-1">{n.label}</span>
+            {n.to === "/" && <UnreadBadge count={unread} />}
             {n.soon && <Badge tone="neutral" className="text-[10px]">phase 6+</Badge>}
           </NavLink>
         </li>
@@ -94,6 +120,8 @@ export function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate?: 
 
 /** The icon-only navigation of the tablet rail; the label is the tooltip and the accessible name. */
 function RailNav({ items }: { items: NavItem[] }) {
+  const { summary } = useInbox();
+  const unread = summary?.unread ?? 0;
   return (
     <ul className="flex flex-col items-center gap-1">
       {items.map((n) => (
@@ -101,11 +129,12 @@ function RailNav({ items }: { items: NavItem[] }) {
           <NavLink
             to={n.to}
             end={n.to === "/"}
-            title={n.label}
+            title={n.to === "/" && unread > 0 ? `Inbox (${badgeText(unread)} unread)` : n.label}
             aria-label={n.label}
-            className={({ isActive }) => cn("flex size-11 items-center justify-center rounded-md transition-colors", isActive ? "bg-primary-soft text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
+            className={({ isActive }) => cn("relative flex size-11 items-center justify-center rounded-md transition-colors", isActive ? "bg-primary-soft text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
           >
             {n.icon}
+            {n.to === "/" && <UnreadBadge count={unread} compact />}
           </NavLink>
         </li>
       ))}

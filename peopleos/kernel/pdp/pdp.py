@@ -363,6 +363,7 @@ class PolicyDecisionPoint:
                 "request_correction",
                 "docs.upload",
                 "chat",
+                "inbox.update",
             )
         ):
             return PolicyDecision(

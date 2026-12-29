@@ -9,6 +9,7 @@ screenshots under private/screenshots/ (gitignored) for the screenshot checklist
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -82,8 +83,9 @@ def test_login_lands_on_inbox(page: Page, web_url: str) -> None:
     page.get_by_role("button", name="Continue").click()
     page.get_by_role("heading", name="Inbox").wait_for()
     assert page.get_by_text("Kavya Iyer").first.is_visible()
-    # the stat tiles render and say they are measured, not estimated
-    assert page.get_by_text("Assigned to me").is_visible()
+    # the mail-style folders render: Inbox, Completed and Deleted
+    assert page.get_by_role("tab", name=re.compile("^Completed")).is_visible()
+    assert page.get_by_role("tab", name=re.compile("^Deleted")).is_visible()
     _shot(page, "02_inbox")
 
 

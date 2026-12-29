@@ -3,12 +3,13 @@ import type { ReactNode } from "react";
 import { AppShell } from "./components/AppShell";
 import { ToastProvider } from "./components/Toast";
 import { AuthProvider, useAuth } from "./lib/auth";
+import { InboxProvider } from "./lib/inbox";
 import { ThemeProvider } from "./lib/theme";
 import { ChatPage } from "./pages/Chat";
 import { DesignSystemPage } from "./pages/DesignSystem";
 import { ExitPage } from "./pages/Exit";
 import { HiringPage } from "./pages/Hiring";
-import { InboxPage } from "./pages/Inbox";
+import { InboxItemPage, InboxPage } from "./pages/Inbox";
 import { LeavePage } from "./pages/Leave";
 import { LoginPage } from "./pages/Login";
 import { OnboardingPage } from "./pages/Onboarding";
@@ -41,10 +42,13 @@ export function App() {
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
+            <InboxProvider>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route element={<RequireAuth><AppShell /></RequireAuth>}>
                 <Route index element={<InboxPage />} />
+                <Route path="inbox" element={<InboxPage />} />
+                <Route path="inbox/:itemKey" element={<InboxItemPage />} />
                 <Route path="chat" element={<ChatPage />} />
                 <Route path="leave" element={<LeavePage />} />
                 <Route path="onboarding" element={<OnboardingPage />} />
@@ -62,6 +66,7 @@ export function App() {
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>
+            </InboxProvider>
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>

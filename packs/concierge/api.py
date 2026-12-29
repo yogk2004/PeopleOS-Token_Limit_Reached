@@ -58,6 +58,16 @@ _lock = threading.Lock()
 _index: dict[int, Any] = {}
 
 
+def reset_rate_limit(user_id: str | None = None) -> None:
+    """Forget the per-minute message counts, for everyone or for one person. Used by tests that
+    share one API process across modules; nothing in the product calls it."""
+    with _lock:
+        if user_id is None:
+            _recent.clear()
+        else:
+            _recent.pop(user_id, None)
+
+
 class MessageIn(BaseModel):
     text: str = Field(default="", max_length=2000)
     action_value: str | None = Field(default=None, max_length=200)
@@ -484,8 +494,8 @@ def thread(
 ) -> dict[str, Any]:
     """The messages of one conversation: the one named, else the active web conversation.
 
-    Notifications addressed to the person that arrived since the conversation started are
-    shown alongside, so a decision made while the chat is open lands in the same thread."""
+    Only chat messages: tasks and notifications live in the Inbox (`/api/inbox`), where every
+    outcome reaches the person whether or not they have a chat open."""
     _allow_read(k, conn, p, "own chat history")
     convs = _convs(k)
     conversation = (
@@ -498,22 +508,10 @@ def thread(
     if conversation is None:
         return {"messages": [], "conversation": None}
     rows = conn.execute(
-        """select * from (
-             select 'chat' as source, id, conversation_id, direction, text, payload, channel, created_at
-               from chat_message where user_id = %s and conversation_id = %s
-             union all
-             select 'notification', id, null::bigint, 'out', title || E'\n' || body,
-                    jsonb_build_object('kind', 'notification', 'title', title, 'link', link, 'card', card),
-                    channel, created_at
-               from notification where user_id = %s and created_at >= %s
-           ) m order by created_at desc, id desc limit %s""",
-        (
-            p.user_id,
-            int(conversation["id"]),
-            p.user_id,
-            conversation["started_at"],
-            min(max(limit, 1), 200),
-        ),
+        """select 'chat' as source, id, conversation_id, direction, text, payload, channel, created_at
+             from chat_message where user_id = %s and conversation_id = %s
+            order by created_at desc, id desc limit %s""",
+        (p.user_id, int(conversation["id"]), min(max(limit, 1), 200)),
     ).fetchall()
     out = []
     for r in reversed(rows):

@@ -33,6 +33,7 @@ from peopleos.kernel.pdp.governance import Governance
 from peopleos.kernel.pii.patterns import find_pii, mask_text
 
 TOKEN_RE = re.compile(r"\b(?:EMP|MAIL|ID)_[0-9a-f]{6}\b")
+ADHOC_RUN_ID = "adhoc"  # the vault key for a call made outside any workflow run
 _DATA_URI = re.compile(r"^\s*data:[\w.+-]+/[\w.+-]+;base64,", re.IGNORECASE)
 _LONG_BASE64 = re.compile(r"^[A-Za-z0-9+/=\r\n]{2000,}$")
 BINARY_KEYS = frozenset(
@@ -183,7 +184,7 @@ class EgressFilter:
         allowed = set(allowed_data_classes)
         if "P3" in allowed:
             raise EgressViolation("P3 data may never be sent to a model")
-        state = _State(run_id=run_id or "adhoc", allowed=allowed, conn=conn)
+        state = _State(run_id=run_id or ADHOC_RUN_ID, allowed=allowed, conn=conn)
         for name in subject_names:
             if isinstance(name, str) and len(name.strip()) >= 2:
                 self._remember(state, name.strip(), "NAME")

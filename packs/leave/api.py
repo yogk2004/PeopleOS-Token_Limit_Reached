@@ -15,6 +15,7 @@ from peopleos.kernel.db import DbContext
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.pii.patterns import mask_text
 from peopleos.kernel.principal import Principal
+from peopleos.kernel.tasks import waiting
 
 router = APIRouter(tags=["leave"])
 WORKFLOW = "leave.v1"
@@ -156,7 +157,7 @@ def requests(
                      r.context->'vars'->'plan' as plan,
                      r.context->'steps'->'check'->>'decision' as decision,
                      r.context->'steps'->'post'->>'posted' as posted,
-                     (select string_agg(distinct s.step_id, ',') from step_run s where s.run_id = r.run_id and s.state in ('human','waiting')) as waiting_on,
+                     (select string_agg(distinct s.step_id, ',') from step_run s where s.run_id = r.run_id and s.state in ('human','waiting')) as waiting_step,
                      (select bool_or(s.human_touch) from step_run s where s.run_id = r.run_id) as human_touch
                 from workflow_run r where r.workflow_id = %s"""
     if p.has_role("hr_ops", "hr_head"):
@@ -171,7 +172,20 @@ def requests(
         for key in ("started_at", "ended_at"):
             if item.get(key) is not None:
                 item[key] = item[key].isoformat()
+        # the named person (with their role) the request waits on, never a step id
+        item["waiting_on"] = None
         out.append(item)
+    live = [i for i in out if i["state"] in ("running", "waiting", "paused")]
+    if live:
+        with k.db.tx(ctx=DbContext.system()) as sys_conn:
+            for item in live:
+                item["waiting_on"] = waiting.short_text(
+                    sys_conn,
+                    item["run_id"],
+                    registry=k.registry,
+                    viewer_emp_id=p.emp_id,
+                    resolver=k.tasks.resolver,
+                )
     return {"requests": out}
 
 

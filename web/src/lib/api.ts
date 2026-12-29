@@ -166,6 +166,8 @@ export interface RunRow {
   error: string | null;
   principal: Record<string, unknown>;
   context: Record<string, unknown>;
+  /** named person (with role) a live run waits on; null once it has ended */
+  waiting_on?: string | null;
 }
 
 export interface StepRow {
@@ -204,11 +206,97 @@ export interface AuditRow {
 export interface RunDetail {
   run: RunRow;
   steps: StepRow[];
-  open_tasks: Task[];
+  open_tasks: Array<Task & { waiting?: WaitingInfo }>;
+  /** who the run waits on now: a named person with their role, a timer, or the system */
+  waiting?: WaitingInfo;
   human_touch: boolean;
   back_office_touch: boolean;
   audit: AuditRow[];
 }
+
+/* ---- who a request waits on (shared by Inbox, Leave, Runs and the run detail) ---- */
+export interface WaitingPerson {
+  name: string;
+  role: string;
+  /** plain role: manager, HR business partner, Head of HR, standing in for the manager ... */
+  label: string;
+  user_id: string;
+  /** 1-based place in the chain */
+  position: number;
+  status: "approved" | "declined" | "current" | "next" | "escalated" | string;
+  /** "Meera Rao (manager)" */
+  text: string;
+}
+export interface WaitingInfo {
+  kind: "human" | "wait" | "system" | "paused" | "none" | "confidential" | string;
+  text: string;
+  people: WaitingPerson[];
+  chain: WaitingPerson[];
+  position: number;
+  total: number;
+  mode: string;
+  step_id: string | null;
+  step_title: string | null;
+  next_text: string;
+  due: string | null;
+  timeout_text: string;
+  task_id: string | null;
+  run_id: string | null;
+}
+
+/* ---- inbox ---- */
+export type InboxFolder = "inbox" | "completed" | "deleted";
+export interface InboxMessage { id: number; title: string; body: string; link: string | null; created_at: string; read_at: string | null }
+export interface InboxItem {
+  key: string;
+  kind: "task" | "request" | "notification";
+  id: string;
+  title: string;
+  summary: string;
+  state: string;
+  folder: InboxFolder;
+  unread: boolean;
+  live: boolean;
+  read_at: string | null;
+  deleted_at: string | null;
+  changed_at: string;
+  created_at: string;
+  run_id: string | null;
+  task_id: string | null;
+  workflow_id: string | null;
+  subject_type: string | null;
+  subject_id: string | null;
+  subject_name: string | null;
+  asked_by: { user_id: string; name: string } | null;
+  waiting_on: string;
+  waiting?: WaitingInfo | null;
+  needs_my_decision: boolean;
+  reserved: boolean;
+  step_up: boolean;
+  confidential: boolean;
+  messages: InboxMessage[];
+  can_delete: boolean;
+  delete_blocked_reason: string | null;
+  link: string;
+  run_link: string | null;
+}
+export interface InboxSummary { unread: number; open_tasks: number; inbox: number; completed: number; deleted: number }
+export interface InboxDetailData {
+  item: InboxItem;
+  task: (Task & { approvals: Array<{ approval_id: number; approver_user_id: string; decision: string; reason: string; step_up_verified: boolean; channel: string; decided_at: string | null }> }) | null;
+  run: { run: RunRow; steps: StepRow[]; open_tasks: Array<Task & { waiting: WaitingInfo }>; audit: AuditRow[]; title: string } | null;
+  chain: WaitingPerson[];
+  waiting: WaitingInfo | null;
+  confidential_note?: string;
+  can_decide: boolean;
+  requires_step_up: boolean;
+  can_delete: boolean;
+  delete_blocked_reason: string | null;
+  delete_note: string;
+  links: { inbox: string; run: string | null };
+}
+/** The wording of the delete confirmation; the API carries the same sentence. */
+export const INBOX_DELETE_NOTE = "This removes it from your inbox only. The action itself and its audit record are kept permanently in the database.";
 
 const WORKFLOW_TITLES: Record<string, string> = {
   "onboarding.v1": "Onboarding",
@@ -237,7 +325,8 @@ export interface ChatReply {
 }
 export interface ChatPending { type?: string; token?: string; consumed?: boolean; expired?: boolean }
 export interface ChatMessage {
-  source: "chat" | "notification";
+  /** always "chat": tasks and notifications live in the Inbox, not in the conversation */
+  source: "chat";
   id: number;
   conversation_id?: number | null;
   direction: "in" | "out";

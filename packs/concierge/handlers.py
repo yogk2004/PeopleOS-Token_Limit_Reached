@@ -14,6 +14,8 @@ from peopleos.kernel.channels.base import Action, OutboundMessage
 from peopleos.kernel.db import DbContext
 from peopleos.kernel.errors import KernelError, PolicyDenied
 from peopleos.kernel.pdp.pdp import PolicyRequest
+from peopleos.kernel.tasks import waiting
+from peopleos.kernel.tasks.approvers import NoApprover
 from peopleos.kernel.tasks.service import TaskError
 
 LEAVE_NAMES = {"CL": "casual leave", "EL": "earned leave", "SL": "sick leave"}
@@ -29,13 +31,57 @@ def _mod(k: Any, pack: str, file: str) -> Any:
     return k.registry.load_module(pack, file)
 
 
+def _route(
+    k: Any,
+    p: Any,
+    roles: list[str],
+    *,
+    context: dict[str, Any] | None = None,
+    escalate_to: str = "hr_head",
+) -> list[dict[str, str]]:
+    """Who a request will go to, resolved the same way the engine resolves approvers, so the chat
+    can name the person before the person submits. Each entry: name, role, label, user_id."""
+    out: list[dict[str, str]] = []
+    with k.db.tx(ctx=DbContext.system()) as conn:
+        try:
+            people = k.tasks.resolver.resolve(
+                conn,
+                roles,
+                subject_emp_id=p.emp_id,
+                subject_user_id=p.user_id,
+                requester_user_id=p.user_id,
+                context=context,
+                escalate_to=escalate_to,
+            )
+        except NoApprover:
+            return out
+        manager = k.tasks.resolver.manager_of(conn, p.emp_id) if p.emp_id else None
+    for a in people:
+        label = waiting.human_label(a.role)
+        if a.role == "reporting_manager" and (manager is None or manager.user_id != a.user_id):
+            label = "standing in for your manager"
+        out.append({"name": a.name, "role": a.role, "label": label, "user_id": a.user_id})
+    return out
+
+
+def _route_phrase(route: list[dict[str, str]], first_word: str = "your") -> str:
+    """`Meera Rao, your manager` / `Kavya Iyer, the Head of HR`."""
+    if not route:
+        return "a named approver"
+    r = route[0]
+    own = r["label"] in ("manager", "HR business partner") or r["label"].startswith("standing in")
+    article = first_word if own else "the"
+    return f"{r['name']}, {article} {r['label']}"
+
+
 # ---- help -------------------------------------------------------------------------------------
 def help_text(p: Any) -> Reply:
     lines = [
         "I can help with:",
         "• Leave: “leave balance”, or “2 days casual leave from 2027-01-05”.",
         "• Policy questions from the handbook, with sources: “what is the work from home policy?”",
-        "• Status: “status” lists your requests and who they are waiting on.",
+        "• Status: “status” lists your requests and who they are waiting on; “what is happening "
+        "with my leave request” explains one in plain words.",
         "• Resignation: “I want to resign” starts the process; a named human decides.",
     ]
     if p.has_role("manager", "hr_bp", "hr_ops", "hr_head", "it_head", "finance_controller"):
@@ -109,13 +155,26 @@ def leave_request(k: Any, p: Any, text: str, slots: Any, today: date) -> Reply:
     data = _mod(k, "leave", "api.py").balance_for(k, p, p.emp_id)
     balance = float(data["balances"][lt])
     after = balance - working
+    route: dict[str, Any] = {"decision": "auto_approve_by_rule", "people": []}
     if after < 0:
+        people = _route(
+            k,
+            p,
+            ["policy_owner"],
+            context={"policy_domain": "leave", "action": "leave.over_entitlement"},
+        )
+        route = {"decision": "exception", "people": people}
         verdict = (
-            f"That is {abs(after):g} day(s) beyond your balance, so the policy owner (HR) must "
-            "approve it as an exception."
+            f"That is {abs(after):g} day(s) beyond your balance, so it goes to "
+            f"{_route_phrase(people)} (policy owner for leave) to approve as an exception."
         )
     elif lt == "EL" and working > 3 and (from_d - today).days < 7:
-        verdict = "Earned leave over three days at short notice goes to your manager for one tap."
+        people = _route(k, p, ["reporting_manager"], escalate_to="hr_bp")
+        route = {"decision": "manager_review", "people": people}
+        verdict = (
+            "Earned leave over three days at short notice goes to "
+            f"{_route_phrase(people)}, for one tap."
+        )
     else:
         verdict = "Within entitlement: the rule approves it, no human needed."
     token = secrets.token_urlsafe(6)
@@ -131,17 +190,23 @@ def leave_request(k: Any, p: Any, text: str, slots: Any, today: date) -> Reply:
             "from_date": from_d.isoformat(),
             "to_date": to_d.isoformat(),
             "reason": text[:300],
+            "route": route,
         },
     }
+    facts = [
+        ("Type", LEAVE_NAMES[lt]),
+        ("Dates", f"{_fmt(from_d)} to {_fmt(to_d)}"),
+        ("Working days", str(working)),
+        ("Balance after", f"{after:g} days"),
+    ]
+    if route["people"]:
+        facts.append(("Decided by", _route_phrase(route["people"])))
+    else:
+        facts.append(("Decided by", "the entitlement rule; nobody needs to approve"))
     msg = OutboundMessage(
         text_out,
         kind="confirm",
-        facts=[
-            ("Type", LEAVE_NAMES[lt]),
-            ("Dates", f"{_fmt(from_d)} to {_fmt(to_d)}"),
-            ("Working days", str(working)),
-            ("Balance after", f"{after:g} days"),
-        ],
+        facts=facts,
         actions=[
             Action("confirm", "Yes, submit", value=f"confirm:{token}", style="primary"),
             Action("cancel", "Change", value="cancel"),
@@ -177,6 +242,12 @@ def resign(k: Any, p: Any, text: str, today: date) -> Reply:
     band = k.company.band(row["band_key"])
     earliest = today + timedelta(days=band.notice_days)
     manager = " ".join(x for x in (row["m_first"], row["m_last"]) if x) or "your reporting manager"
+    route = _route(k, p, ["reporting_manager", "hr_bp"], escalate_to="hr_head")
+    chain_text = (
+        " then ".join(f"{r['name']} ({r['label']})" for r in route)
+        if route
+        else f"{manager}, then HR"
+    )
     token = secrets.token_urlsafe(6)
     msg = OutboundMessage(
         "I'm sorry to hear that. I can start the process; I cannot accept it. Your notice is "
@@ -186,7 +257,7 @@ def resign(k: Any, p: Any, text: str, today: date) -> Reply:
         facts=[
             ("Notice", f"{band.notice_days} days"),
             ("Earliest last day", _fmt(earliest)),
-            ("Reviewed by", f"{manager}, then HR"),
+            ("Reviewed by", chain_text),
         ],
         actions=[
             Action("confirm", "Yes, start", value=f"confirm:{token}", style="danger"),
@@ -197,7 +268,7 @@ def resign(k: Any, p: Any, text: str, today: date) -> Reply:
     pending = {
         "type": "resign",
         "token": token,
-        "request": {"note": text[:500], "manager": manager},
+        "request": {"note": text[:500], "manager": manager, "route": route},
     }
     return msg, pending
 
@@ -218,19 +289,38 @@ def confirm(k: Any, p: Any, pending: dict[str, Any], channel: str) -> Reply:
                 req.get("reason", ""),
             )
             run = (res.get("started_runs") or [""])[0]
+            route = dict(req.get("route") or {})
+            people = list(route.get("people") or [])
+            if people and route.get("decision") == "exception":
+                text = (
+                    f"Sent to {_route_phrase(people)}, for approval as an exception to the leave "
+                    "policy; I will tell you the outcome in your Inbox."
+                )
+            elif people:
+                text = (
+                    f"Sent to {_route_phrase(people)}, for approval; I will tell you the outcome "
+                    "in your Inbox."
+                )
+            else:
+                text = (
+                    "Submitted. Within entitlement, so the rule decides now and nobody needs to "
+                    "approve it; the outcome lands in your Inbox."
+                )
+            facts = [
+                (
+                    "Request",
+                    f"{LEAVE_NAMES[req['leave_type']]} {req['from_date']} to {req['to_date']}",
+                )
+            ]
+            if people:
+                facts.append(("With", f"{people[0]['name']} ({people[0]['label']})"))
             return (
                 OutboundMessage(
-                    "Submitted. The entitlement rule decides now and the ledger updates itself; I "
-                    "will post the outcome here.",
+                    text,
                     kind="answer",
-                    facts=[
-                        (
-                            "Request",
-                            f"{LEAVE_NAMES[req['leave_type']]} {req['from_date']} to {req['to_date']}",
-                        )
-                    ],
+                    facts=facts,
                     footnote="Rule: leave.entitlement_check · " + NO_MODEL,
-                    link=f"/leave?run={run}" if run else "/leave",
+                    link=f"/inbox/request:{run}" if run else "/inbox",
                 ),
                 None,
             )
@@ -239,13 +329,26 @@ def confirm(k: Any, p: Any, pending: dict[str, Any], channel: str) -> Reply:
                 k, p, p.emp_id, note=req.get("note", "")
             )
             run = (res.get("started_runs") or [""])[0]
+            route = list(req.get("route") or [])
+            if route:
+                first = _route_phrase(route[:1])
+                rest = "; then " + ", then ".join(f"{r['name']} ({r['label']})" for r in route[1:])
+                text = (
+                    f"Submitted to {first}, to accept first{rest if len(route) > 1 else ''}. "
+                    "Nothing is final until they decide. I will tell you the outcome in your Inbox."
+                )
+            else:
+                text = (
+                    f"Submitted to {req.get('manager') or 'your manager'} and then HR. Nothing is "
+                    "final until they decide. I will tell you the outcome in your Inbox."
+                )
             return (
                 OutboundMessage(
-                    f"Submitted to {req.get('manager') or 'your manager'} and then HR. Nothing is "
-                    "final until they decide. I will update you here.",
+                    text,
                     kind="answer",
+                    facts=[("With", f"{r['name']} ({r['label']})") for r in route[:1]],
                     footnote="Reserved: resignation.accept · approver named · all steps audited",
-                    link=f"/exit?run={run}" if run else "/exit",
+                    link=f"/inbox/request:{run}" if run else "/inbox",
                 ),
                 None,
             )
@@ -269,24 +372,29 @@ def status(k: Any, p: Any) -> Reply:
         for r in runs:
             wf = k.registry.workflows.get(r["workflow_id"])
             title = (wf.title if wf and wf.title else r["workflow_id"]).strip()
-            tasks = conn.execute(
-                "select assignee_name, kind from human_task where run_id = %s and status = 'open'",
-                (r["run_id"],),
-            ).fetchall()
-            waiting = conn.execute(
-                "select step_id from step_run where run_id = %s and state in ('human','waiting','paused')",
-                (r["run_id"],),
-            ).fetchall()
             detail = str(r["state"])
-            if tasks:
-                names = ", ".join(str(t["assignee_name"] or "a named approver") for t in tasks)
-                detail += f"; with {names}"
-            elif waiting:
-                detail += "; waiting on " + ", ".join(str(w["step_id"]) for w in waiting)
+            if r["state"] in ("running", "waiting", "paused"):
+                who = waiting.short_text(
+                    conn,
+                    r["run_id"],
+                    registry=k.registry,
+                    viewer_emp_id=p.emp_id,
+                    resolver=k.tasks.resolver,
+                )
+                detail += f"; waiting on {who}"
             facts.append((f"{title} · {r['started_at']:%d %b}", detail))
     if not facts:
         return OutboundMessage("You have no requests yet.", kind="answer"), None
-    return OutboundMessage("Your recent requests:", kind="answer", facts=facts, link="/runs"), None
+    return (
+        OutboundMessage(
+            "Your recent requests:",
+            kind="answer",
+            facts=facts,
+            footnote="Ask “what is happening with my leave request” for the full story.",
+            link="/inbox",
+        ),
+        None,
+    )
 
 
 def my_tasks(k: Any, p: Any) -> Reply:
@@ -597,6 +705,8 @@ def dispatch(
         return resign(k, p, text, today)
     if intent == "status":
         return status(k, p)
+    if intent == "explain":
+        return _mod(k, "concierge", "explain.py").explain(k, p, text, channel)
     if intent == "colleague.lookup":
         return colleague_lookup(k, p, text)
     if intent == "tasks":

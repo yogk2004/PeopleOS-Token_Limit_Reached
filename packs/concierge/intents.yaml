@@ -46,6 +46,21 @@ intents:
       - any update on my onboarding
       - show my requests
       - has my manager approved it yet
+  - name: explain
+    description: What is happening with one of my requests or tasks, in plain words
+    phrases:
+      - what is happening with my leave request
+      - explain this task
+      - why is it waiting
+      - where is my resignation and what happens next
+      - who is my request waiting on
+      - explain my request
+      - why has my leave not been approved yet
+      - what does this task need from me
+      - what happens next with my request
+      - what is happening with my complaint
+      - what is happening with my onboarding
+      - meri leave ka kya ho raha hai
   - name: tasks
     description: What I need to approve
     phrases:

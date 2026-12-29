@@ -10,6 +10,8 @@ interface AuthState {
 }
 
 const AuthContext = createContext<AuthState | null>(null);
+/** Set at sign-in and cleared by the Inbox provider after it has announced the unread count. */
+export const ANNOUNCE_INBOX_KEY = "peopleos.announce_inbox";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
@@ -33,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api<LoginResponse>("/api/auth/login", { body: { email, password, channel: "web" } });
       tokenStore.set(res.token);
+      sessionStorage.setItem(ANNOUNCE_INBOX_KEY, "1"); // the shell shows "You have N unread items" once
       setMe(res.principal);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

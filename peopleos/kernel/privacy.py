@@ -199,6 +199,12 @@ def dsar_export(
             "where user_id = any(%s) order by created_at",
             (accounts,),
         ),
+        "inbox_state": _rows(
+            conn,
+            "select item_kind, item_id, read_at, deleted_at, updated_at from inbox_item_state "
+            "where user_id = any(%s) order by updated_at",
+            (accounts,),
+        ),
         "channel_links": _rows(
             conn,
             "select channel, external_id, display, verified_by, linked_at from channel_identity "
@@ -350,6 +356,7 @@ def anonymise(
         (accounts,),
     )
     do("notifications_deleted", "delete from notification where user_id = any(%s)", (accounts,))
+    do("inbox_state_deleted", "delete from inbox_item_state where user_id = any(%s)", (accounts,))
     do("channel_links_deleted", "delete from channel_identity where user_id = any(%s)", (accounts,))
     do("link_codes_deleted", "delete from channel_link_code where user_id = any(%s)", (accounts,))
     # statutory records stay, free text and salary go

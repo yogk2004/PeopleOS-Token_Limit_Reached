@@ -129,10 +129,13 @@ def test_leave_request_is_confirmed_then_decided_by_rule(client, kernel, setting
     kernel.engine.run_until_idle()
     st = _run(kernel, runs[0]["run_id"])
     assert st.state == "completed" and not st.human_touch
+    # the outcome reaches Ravi in his Inbox (folded into the request), never as a chat card
+    inbox = client.get("/api/inbox", headers=ravi).json()["items"]
+    item = next(i for i in inbox if i["key"] == f"request:{runs[0]['run_id']}")
+    assert item["unread"] and item["folder"] == "inbox"
+    assert any(m["title"].startswith("Leave approved") for m in item["messages"])
     thread = client.get("/api/chat/messages", headers=ravi).json()["messages"]
-    assert any(
-        m["source"] == "notification" and m["text"].startswith("Leave approved") for m in thread
-    )
+    assert thread and all(m["source"] == "chat" for m in thread)
     # a second "yes" has nothing to confirm
     again = _say(client, ravi, "yes")
     assert "nothing waiting" in again["text"].lower()

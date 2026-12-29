@@ -50,10 +50,17 @@ def _hr_bp_user(ctx: Any) -> str | None:
 
 
 def _notify(ctx: Any, user_id: str | None, title: str, body: str, link: str | None = None) -> bool:
+    """Tell one person; the card names the run so their Inbox shows the notice with the request."""
     if not user_id:
         return False
     notify(
-        ctx.conn, user_id, title, body, link=link, channels=preferred_channels(ctx.conn, user_id)
+        ctx.conn,
+        user_id,
+        title,
+        body,
+        link=link,
+        card={"run_id": ctx.run_id},
+        channels=preferred_channels(ctx.conn, user_id),
     )
     return True
 

@@ -67,9 +67,11 @@ def test_chat_leave_balance_then_confirmed_request(page: Page, web_url: str) -> 
     _settled_shot(page, "06_chat_confirm")
     page.get_by_role("button", name="Yes, submit").last.click()
     page.get_by_text("Submitted.", exact=False).last.wait_for()
-    # the worker decides by rule and the decision lands in the same thread
-    page.get_by_text("Leave approved", exact=False).last.wait_for(timeout=30_000)
     _settled_shot(page, "07_chat_decided")
+    # the worker decides by rule and the outcome lands in the Inbox, never as a chat card
+    page.get_by_role("link", name=re.compile("^Inbox")).click()
+    page.get_by_text("Leave approved", exact=False).first.wait_for(timeout=30_000)
+    assert page.get_by_text("notification", exact=True).count() == 0
 
 
 def test_chat_link_code_panel(page: Page, web_url: str) -> None:

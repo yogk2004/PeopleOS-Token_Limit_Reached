@@ -53,6 +53,7 @@ export function RunsPage() {
               { key: "wf", header: "Workflow", render: (r) => <span className="font-semibold text-ink">{workflowTitle(r.workflow_id)}</span> },
               { key: "subject", header: "Subject", mono: true, render: (r) => `${r.subject_type ?? ""} ${r.subject_id ?? ""}`.trim() || "–" },
               { key: "state", header: "State", render: (r) => <StateBadge state={r.state} /> },
+              { key: "waiting", header: "Waiting on", render: (r) => r.waiting_on ? <span className="font-semibold text-ink">{r.waiting_on}</span> : <span className="text-ink-3">–</span> },
               { key: "cost", header: "Cost (measured)", mono: true, align: "right", render: (r) => fmtInr(r.cost_inr) },
               { key: "started", header: "Started", mono: true, align: "right", render: (r) => fmtDateTime(r.started_at) },
               { key: "ended", header: "Ended", mono: true, align: "right", render: (r) => fmtDateTime(r.ended_at) },

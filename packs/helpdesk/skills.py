@@ -125,6 +125,7 @@ def reply(ctx: Any, p: dict[str, Any]) -> dict[str, Any]:
             "HR helpdesk answer",
             text,
             link=f"/chat?run={ctx.run_id}",
+            card={"run_id": ctx.run_id},
             channels=(channel,) if channel != "web" else preferred_channels(ctx.conn, user_id),
         )
     remembered = False
@@ -168,5 +169,6 @@ def route_complaint(ctx: Any, p: dict[str, Any]) -> dict[str, Any]:
             "Your message was routed confidentially",
             "What you wrote has gone directly to the responsible committee. No automated system "
             "read it. You will hear from a person within two working days.",
+            card={"run_id": ctx.run_id},
         )
     return {"routed_to": role, "officer_notified": bool(officer), "asker_told": bool(asker)}

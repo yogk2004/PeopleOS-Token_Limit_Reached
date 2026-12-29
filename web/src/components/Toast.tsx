@@ -3,7 +3,8 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { cn } from "../lib/cn";
 import type { Tone } from "./Badge";
 
-interface ToastItem { id: number; tone: Tone; title: string; body?: string }
+export interface ToastAction { label: string; href: string }
+interface ToastItem { id: number; tone: Tone; title: string; body?: string; action?: ToastAction }
 interface ToastApi { push: (t: Omit<ToastItem, "id">) => void; ok: (title: string, body?: string) => void; error: (title: string, body?: string) => void }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -18,7 +19,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((t: Omit<ToastItem, "id">) => {
     const id = ++seq.current;
     setItems((xs) => [...xs, { ...t, id }]);
-    window.setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), 5000);
+    window.setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), t.action ? 9000 : 5000);
   }, []);
   const api = useMemo<ToastApi>(() => ({
     push,
@@ -36,6 +37,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <div className="min-w-0">
                 <p className="text-sm font-semibold">{t.title}</p>
                 {t.body && <p className="mt-0.5 text-xs text-ink-2">{t.body}</p>}
+                {t.action && (
+                  <a
+                    href={t.action.href}
+                    onClick={(e) => {
+                      // the provider sits outside the router, so the shell does the navigation
+                      e.preventDefault();
+                      window.dispatchEvent(new CustomEvent("peopleos:navigate", { detail: t.action?.href }));
+                      setItems((xs) => xs.filter((x) => x.id !== t.id));
+                    }}
+                    className="mt-1.5 inline-flex min-h-8 items-center text-xs font-semibold text-primary hover:underline"
+                  >
+                    {t.action.label} →
+                  </a>
+                )}
               </div>
             </motion.div>
           ))}

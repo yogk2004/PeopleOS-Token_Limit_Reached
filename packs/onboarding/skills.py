@@ -77,7 +77,7 @@ def _notify(
         title,
         body,
         link=link,
-        card=card,
+        card={"run_id": ctx.run_id, **(card or {})},
         channels=preferred_channels(ctx.conn, user_id),
     )
     return True

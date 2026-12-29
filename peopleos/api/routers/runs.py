@@ -8,8 +8,10 @@ from pydantic import BaseModel
 
 from peopleos.api.deps import human, kernel, tx
 from peopleos.kernel.bootstrap import Kernel
+from peopleos.kernel.db import DbContext
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.principal import Principal
+from peopleos.kernel.tasks import waiting
 
 router = APIRouter(tags=["runs"])
 
@@ -64,7 +66,22 @@ def list_runs(
             "select * from workflow_run where (subject_id = %s or principal->>'sub' = %s) and (%s::text is null or state = %s) order by started_at desc limit %s",
             (p.emp_id, p.user_id, state, state, limit),
         ).fetchall()
-    return [_ser(dict(r)) for r in rows]
+    out = [_ser(dict(r)) for r in rows]
+    live = [r for r in out if r["state"] in ("running", "waiting", "paused")]
+    if live:
+        # who each live run waits on, as a named person with their role (never a step id)
+        with k.db.tx(ctx=DbContext.system()) as sys_conn:
+            for r in live:
+                r["waiting_on"] = waiting.short_text(
+                    sys_conn,
+                    r["run_id"],
+                    registry=k.registry,
+                    viewer_emp_id=p.emp_id,
+                    resolver=k.tasks.resolver,
+                )
+    for r in out:
+        r.setdefault("waiting_on", None)
+    return out
 
 
 @router.get("/runs/{run_id}")
@@ -96,10 +113,21 @@ def get_run(
         "select seq, ts, actor_type, actor_id, action, decision, output_summary, security from audit_event where run_id = %s order by seq",
         (run_id,),
     ).fetchall()
+    with k.db.tx(ctx=DbContext.system()) as sys_conn:
+        waits = waiting.for_run(
+            sys_conn, run_id, registry=k.registry, viewer_emp_id=p.emp_id, resolver=k.tasks.resolver
+        )
+        open_tasks = []
+        for t in status.open_tasks:
+            w = waiting.for_task(
+                sys_conn, t, workflow_id=str(run["workflow_id"]), resolver=k.tasks.resolver
+            )
+            open_tasks.append({**_ser(t), "waiting": w.as_dict()})
     return {
         "run": _ser(dict(run)),
         "steps": [_ser(s) for s in status.steps],
-        "open_tasks": [_ser(t) for t in status.open_tasks],
+        "open_tasks": open_tasks,
+        "waiting": waits.as_dict(),
         "human_touch": status.human_touch,
         "back_office_touch": status.back_office_touch,
         "audit": [_ser(dict(a)) for a in audit],

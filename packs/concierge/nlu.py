@@ -50,6 +50,7 @@ MODEL_INTENTS = {
     "status": "status",
     "my_tasks": "tasks",
     "resign": "resign",
+    "explain": "explain",
     "help": "help",
 }
 
@@ -281,8 +282,20 @@ def _unit(v: list[float]) -> list[float]:
 _BALANCE_WORDS = re.compile(r"\b(balance|balances|left|remaining|how many|how much|bachi|kitni)\b")
 
 
+_EXPLAIN_RE = re.compile(
+    r"^\s*(what(?:'s| is| has been) (?:happening|going on|the hold[- ]?up)|explain|"
+    r"why (?:is|has|hasn't|has not|was) (?:it|my|this|that)|what happens next|"
+    r"what does (?:this|that|my) (?:task|request) need)",
+    re.I,
+)
+
+
 def refine(intent: str | None, text: str, slots: Slots) -> str | None:
-    """Slots parsed in code beat a near tie between the two leave intents."""
+    """Slots parsed in code beat a near tie between the two leave intents, and an opening such
+    as "what is happening with", "explain" or "why is it waiting" always asks about the person's
+    own request or task, whatever the embedding thought."""
+    if intent in (None, "policy.question", "status", "help") and _EXPLAIN_RE.search(text):
+        return "explain"
     has_when = slots.from_date is not None or slots.days is not None
     asks_balance = bool(_BALANCE_WORDS.search(text.lower()))
     if intent in (None, "leave.balance", "leave.request", "policy.question") and has_when:

@@ -155,7 +155,7 @@ class HumanTaskService:
                 a.user_id,
                 f"Decision needed: {title}",
                 f"You are the named {a.role.replace('_', ' ')} for this {kind}. Open the task to review the context bundle.",
-                link=f"/tasks/{task_id}",
+                link=f"/inbox/task:{task_id}",
                 card={"task_id": task_id, "kind": kind, "action": action},
                 channels=preferred_channels(conn, a.user_id),
             )
@@ -349,7 +349,7 @@ class HumanTaskService:
                         nxt["user_id"],
                         f"Decision needed: {ctx.get('title', task['kind'])}",
                         "The previous approver has approved. You are next in the chain.",
-                        link=f"/tasks/{task_id}",
+                        link=f"/inbox/task:{task_id}",
                         channels=preferred_channels(conn, nxt["user_id"]),
                     )
         append(
@@ -379,7 +379,7 @@ class HumanTaskService:
                     rid,
                     f"Update: {ctx.get('title', task['kind'])}",
                     f"Decision recorded: {decision}.",
-                    link=f"/tasks/{task_id}",
+                    link=f"/inbox/task:{task_id}",
                 )
         updated = self.get(conn, task_id)
         updated["last_approval_id"] = approval_id
@@ -477,7 +477,7 @@ class HumanTaskService:
             to_user_id,
             "Task delegated to you",
             note or "A decision was delegated to you.",
-            link=f"/tasks/{task_id}",
+            link=f"/inbox/task:{task_id}",
         )
         append(
             conn,
@@ -610,7 +610,7 @@ class HumanTaskService:
                     target.user_id,
                     f"Escalated: {ctx.get('title', task['kind'])}",
                     "The named approver did not respond in time. The decision is now with you. Nothing has been approved automatically.",
-                    link=f"/tasks/{task['task_id']}",
+                    link=f"/inbox/task:{task['task_id']}",
                     channels=preferred_channels(conn, target.user_id),
                 )
                 append(
@@ -642,7 +642,7 @@ class HumanTaskService:
                         task["assignee_user_id"],
                         f"Reminder: {ctx.get('title', task['kind'])}",
                         "This decision is still waiting for you.",
-                        link=f"/tasks/{task['task_id']}",
+                        link=f"/inbox/task:{task['task_id']}",
                         channels=preferred_channels(conn, task["assignee_user_id"]),
                     )
                 reminded += 1

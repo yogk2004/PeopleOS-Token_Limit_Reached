@@ -470,20 +470,13 @@ function Bubbles({ messages, onAction, busy, readOnly = false }: { messages: Cha
 
 function BotCard({ message, onAction, busy, readOnly = false }: { message: ChatMessage; onAction: (value: string) => void; busy: boolean; readOnly?: boolean }) {
   const p = (message.payload ?? {}) as Partial<ChatReply> & { kind?: string; title?: string; link?: string | null; intent_source?: string; pending?: { consumed?: boolean; expired?: boolean } | null };
-  const isNotification = message.source === "notification";
   const facts = p.facts ?? [];
   const actions = p.actions ?? [];
   const expired = p.kind === "confirm" && (readOnly || Boolean(p.pending?.expired));
   const tone = p.kind === "error" ? "border-danger-500/40" : p.kind === "confirm" && !expired ? "border-saffron-500/50" : "border-line";
-  const text = isNotification ? message.text.split("\n").slice(1).join("\n") : message.text;
+  const text = message.text;
   return (
     <div className={cn("max-w-[85%] rounded-2xl rounded-bl-sm border bg-surface px-4 py-3 text-sm shadow-sm", tone)}>
-      {isNotification && (
-        <div className="mb-1 flex items-center gap-2">
-          <Badge tone="info">notification</Badge>
-          <span className="font-semibold text-ink">{p.title ?? message.text.split("\n")[0]}</span>
-        </div>
-      )}
       {expired && (
         <div className="mb-1 flex items-center gap-2">
           <Badge tone="warn">expired</Badge>
