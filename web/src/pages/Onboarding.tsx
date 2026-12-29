@@ -26,6 +26,7 @@ interface JourneyRow {
   steps_parked?: number;
   back_office_touches?: number;
   waiting_on?: string | null;
+  waiting_step?: string | null;
 }
 interface NotStarted { emp_id: string; name_token: string; title: string; join_date: string | null }
 
@@ -86,7 +87,7 @@ export function OnboardingPage() {
               { key: "progress", header: "Steps", mono: true, render: (r) => (r.steps_done !== undefined ? `${r.steps_done} done · ${r.steps_parked ?? 0} parked` : "–") },
               { key: "touch", header: "Back-office touches", render: (r) => (r.back_office_touches === undefined ? "–" : <Badge tone={r.back_office_touches ? "warn" : "ok"}>{r.back_office_touches}</Badge>) },
               { key: "state", header: "State", render: (r) => <StateBadge state={r.state} /> },
-              { key: "waiting", header: "Waiting on", mono: true, render: (r) => r.waiting_on ?? "–" },
+              { key: "waiting", header: "Waiting on", render: (r) => r.waiting_on ? <span className="font-semibold text-ink">{r.waiting_on}</span> : <span className="text-ink-3">–</span> },
               { key: "cost", header: "Cost", mono: true, align: "right", render: (r) => fmtInr(r.cost_inr) },
               { key: "started", header: "Started", mono: true, align: "right", render: (r) => fmtDateTime(r.started_at) },
             ]}

@@ -39,11 +39,16 @@ def _ollama() -> Any:
 
 
 def measure(
-    profile_key: str, *, measure_models: bool = False, specs: MachineSpecs | None = None
+    profile_key: str,
+    *,
+    measure_models: bool = False,
+    specs: MachineSpecs | None = None,
+    measured: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Collect RAM, GPU, CPU, disk, Ollama and model facts for a profile; classify every local
     model in the catalogue and, when asked, measure the installed runnable ones with one short
-    call each. Reads only; changes nothing. `specs` may be injected (tests, what-if)."""
+    call each (else reuse `measured` figures from an earlier check, so a speed stays labelled
+    measured). Reads only; changes nothing. `specs` may be injected (tests, what-if)."""
     from peopleos.kernel.hardware import classify, measure_model
 
     cfg, profiles = _configs()
@@ -59,7 +64,7 @@ def measure(
         if m.name not in installed
     ]
     local_models = [m for m in cfg.models.values() if cfg.is_local(m)]
-    measured: dict[str, dict[str, Any]] = {}
+    measured = dict(measured or {})
     if measure_models and health.get("ok"):
         for m in local_models:
             if m.name in installed and classify(m, specs, installed, ollama_ok=True).runnable:
@@ -349,17 +354,30 @@ def plan(
     """What fits here and who the router would pick now, without changing anything. With
     --ram-gb/--vram-gb the figures are injected (a what-if) and say so."""
     from peopleos.kernel.errors import DatabaseUnavailable
-    from peopleos.kernel.models.admin import choices, snapshot
+    from peopleos.kernel.models.admin import (
+        choices,
+        latest_measurement,
+        measured_speeds,
+        snapshot,
+    )
     from peopleos.kernel.models.gateway import build_gateway
 
     key = profile or get_settings().hardware_profile
     specs = MachineSpecs.injected(ram_gb, vram_total_gb=vram_gb) if ram_gb else None
-    m = measure(key, specs=specs)
     gw = build_gateway(hardware_profile=key)
-    snap = snapshot(gw, specs=specs or MachineSpecs.live())
-    try:  # measured capability and latency live in the database; without it the priors stand
+    # Speeds measured by an earlier `hardware check`, measured capability and latency all live in
+    # the database; without it the estimates and priors stand and say so.
+    measured: dict[str, Any] = {}
+    try:
         from peopleos.kernel.db import DbContext, get_db
 
+        with get_db().tx(ctx=DbContext.system()) as conn:
+            measured = measured_speeds(latest_measurement(conn))
+    except DatabaseUnavailable:
+        pass
+    m = measure(key, specs=specs, measured=measured)
+    snap = snapshot(gw, specs=specs or MachineSpecs.live(), measured=measured)
+    try:
         with get_db().tx(ctx=DbContext.system()) as conn:
             gw.refresh_pool(conn, capacity=snap.capacity())
     except DatabaseUnavailable:

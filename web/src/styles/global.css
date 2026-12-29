@@ -11,6 +11,7 @@
   :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
   ::selection { background: var(--color-primary-soft); }
   button, [role="tab"], summary { font: inherit; overflow-wrap: normal; }  /* labels break at spaces, never inside a word */
+  table { overflow-wrap: normal; }  /* cells break at spaces; a too-wide table scrolls inside its wrapper instead of breaking words */
   a { color: var(--color-primary); text-decoration: none; }
   a:hover { text-decoration: underline; text-underline-offset: 3px; }
   @media (prefers-reduced-motion: reduce) {

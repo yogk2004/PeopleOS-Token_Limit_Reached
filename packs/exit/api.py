@@ -15,6 +15,7 @@ from peopleos.kernel.db import DbContext
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.pii.patterns import mask_text
 from peopleos.kernel.principal import Principal
+from peopleos.kernel.tasks import waiting
 
 router = APIRouter(tags=["exit"])
 WORKFLOW = "exit.v1"
@@ -149,7 +150,7 @@ def journeys(
                      (select count(*) from step_run s where s.run_id = r.run_id and s.state = 'done') as steps_done,
                      (select count(*) from step_run s where s.run_id = r.run_id and s.human_touch and s.human_touch_kind = 'reserved') as reserved_decisions,
                      (select count(*) from step_run s where s.run_id = r.run_id and s.human_touch and coalesce(s.human_touch_kind,'') not in ('candidate','employee','manager_confirm')) as back_office_touches,
-                     (select string_agg(distinct s.step_id, ',') from step_run s where s.run_id = r.run_id and s.state in ('human','waiting')) as waiting_on
+                     (select string_agg(distinct s.step_id, ',') from step_run s where s.run_id = r.run_id and s.state in ('human','waiting')) as waiting_step
                 from workflow_run r where r.workflow_id = %s"""
     if p.has_role("hr_ops", "hr_head", "finance_owner"):
         rows = conn.execute(base + " order by r.started_at desc limit 100", (WORKFLOW,)).fetchall()
@@ -169,4 +170,19 @@ def journeys(
                 out[key] = v
         return out
 
-    return {"runs": [ser(dict(r)) for r in rows]}
+    out = [ser(dict(r)) for r in rows]
+    # the named person (with their role) the journey waits on, never a step id
+    for row in out:
+        row["waiting_on"] = None
+    live = [r for r in out if r["state"] in ("running", "waiting", "paused")]
+    if live:
+        with k.db.tx(ctx=DbContext.system()) as sys_conn:
+            for row in live:
+                row["waiting_on"] = waiting.short_text(
+                    sys_conn,
+                    row["run_id"],
+                    registry=k.registry,
+                    viewer_emp_id=p.emp_id,
+                    resolver=k.tasks.resolver,
+                )
+    return {"runs": out}

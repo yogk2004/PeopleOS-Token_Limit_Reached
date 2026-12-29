@@ -28,6 +28,7 @@ interface ExitRow {
   reserved_decisions: number;
   back_office_touches: number;
   waiting_on: string | null;
+  waiting_step?: string | null;
 }
 
 const REASONS = ["better_offer", "career_change", "relocation", "personal", "higher_studies", "health", "manager", "compensation", "other"].map((r) => ({ value: r, label: r.replace(/_/g, " ") }));
@@ -87,12 +88,15 @@ export function ExitPage() {
   return (
     <>
       <PageHeader eyebrow="Resignation & exit" title="Resignation and exit" lead="Acceptance, release date and the final payment are reserved decisions made by named people with re-authentication. Notice, encashment, gratuity and the T-minus settlement timeline come from rules." actions={<Button variant="secondary" onClick={() => void load()}>Refresh</Button>} />
-      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
-        <div className="flex flex-col gap-6">
+      {/* The exits table has eleven columns, so the cards sit beside it only when the content area is wide
+          enough (a container query, not the viewport); elsewhere they come first. */}
+      <div className="@container">
+      <div className="grid gap-6 @min-[96rem]:grid-cols-[360px_minmax(0,1fr)]">
+        <div className="flex max-w-2xl flex-col gap-6 @min-[96rem]:max-w-none">
           <Card eyebrow="Reserved decision" title="Resign" animate={false}>
             {me?.emp_id ? (
               mine.some((r) => r.state !== "cancelled" && r.state !== "failed") ? (
-                <EmptyState title="On record" body="Your resignation is in progress. Follow it on the right or say “status” in Chat." />
+                <EmptyState title="On record" body="Your resignation is in progress. Follow it in the exits table or say “status” in Chat." />
               ) : (
                 <form onSubmit={(e) => void resign(e)} className="flex flex-col gap-3">
                   <Input label="Resignation date" type="date" value={form.resignation_date} onChange={(e) => setForm({ ...form, resignation_date: e.target.value })} required />
@@ -134,13 +138,14 @@ export function ExitPage() {
                 { key: "released", header: "Paid", render: (r) => (r.released === "true" ? <Badge tone="ok">released</Badge> : <Badge tone="neutral">pending</Badge>) },
                 { key: "reserved", header: "Reserved decisions", align: "right", mono: true, render: (r) => r.reserved_decisions },
                 { key: "state", header: "State", render: (r) => <StateBadge state={r.state} /> },
-                { key: "waiting", header: "Waiting on", mono: true, render: (r) => r.waiting_on ?? "–" },
+                { key: "waiting", header: "Waiting on", render: (r) => r.waiting_on ? <span className="font-semibold text-ink">{r.waiting_on}</span> : <span className="text-ink-3">–</span> },
                 { key: "cost", header: "Cost", mono: true, align: "right", render: (r) => fmtInr(r.cost_inr) },
                 { key: "started", header: "Started", mono: true, align: "right", render: (r) => fmtDateTime(r.started_at) },
               ]}
             />
           )}
         </Card>
+      </div>
       </div>
     </>
   );

@@ -97,7 +97,11 @@ export function LeavePage() {
           ))}
         </motion.div>
       )}
-      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+      {/* The requests table needs about 1100 px for its columns, so the form sits beside it only when the
+          content area is wide enough (a container query, not the viewport); elsewhere the form comes first. */}
+      <div className="@container">
+      <div className="grid gap-6 @min-[96rem]:grid-cols-[360px_minmax(0,1fr)]">
+        <div className="max-w-2xl @min-[96rem]:max-w-none">
         <Card eyebrow="Request" title="Ask for leave" animate={false}>
           {me?.emp_id ? (
             <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
@@ -112,6 +116,7 @@ export function LeavePage() {
             <EmptyState title="No employee record" body="This account is not an employee, so it has no leave ledger." />
           )}
         </Card>
+        </div>
         <Card padded={false} animate={false} eyebrow="Requests" title={isHr ? "All requests" : "Your requests"}>
           {error ? (
             <EmptyState title="Could not load" body={error} />
@@ -122,7 +127,7 @@ export function LeavePage() {
               rowKey={(r) => r.run_id}
               onRowClick={(r) => navigate(`/runs/${r.run_id}`)}
               caption="Leave requests"
-              empty={<EmptyState title="No requests yet" body="Submit one on the left or say “2 days casual leave from Monday” in Chat." />}
+              empty={<EmptyState title="No requests yet" body="Submit one in the form on this page or say “2 days casual leave from Monday” in Chat." />}
               columns={[
                 { key: "what", header: "Leave", render: (r) => <span className="font-semibold text-ink">{r.plan?.leave_name ?? r.plan?.leave_type ?? "–"}</span> },
                 { key: "dates", header: "Dates", mono: true, nowrap: true, render: (r) => `${fmtDate(r.plan?.from_date)} → ${fmtDate(r.plan?.to_date)}` },
@@ -137,6 +142,7 @@ export function LeavePage() {
             />
           )}
         </Card>
+      </div>
       </div>
     </>
   );

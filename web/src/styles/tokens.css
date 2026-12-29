@@ -6,6 +6,9 @@
 @import "@fontsource-variable/manrope";
 @import "@fontsource-variable/jetbrains-mono";
 
+/* The theme toggle sets html[data-theme]; `dark:` utilities follow it, not the OS setting alone. */
+@custom-variant dark (&:where(html[data-theme="dark"], html[data-theme="dark"] *));
+
 @theme {
   /* ---- palette: lagoon (primary), saffron (accent), sand (neutrals), plus semantic states ---- */
   --color-lagoon-50: oklch(97% 0.02 200);

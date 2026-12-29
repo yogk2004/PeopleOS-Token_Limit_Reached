@@ -90,7 +90,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, loading
         <thead>
           <tr className="text-left text-xs uppercase tracking-wider text-ink-3">
             {columns.map((c) => (
-              <th key={c.key} scope="col" style={{ width: c.width }} className={cn("sticky top-0 z-[1] border-b border-line bg-surface px-3 py-2 font-semibold", c.align === "right" && "text-right")}>
+              <th key={c.key} scope="col" style={{ width: c.width }} className={cn("sticky top-0 z-[1] whitespace-nowrap border-b border-line bg-surface px-3 py-2 font-semibold", c.align === "right" && "text-right")}>
                 {c.header}
               </th>
             ))}

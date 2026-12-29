@@ -20,6 +20,7 @@ from peopleos.kernel.db import DbContext
 from peopleos.kernel.pdp.pdp import PolicyRequest
 from peopleos.kernel.pii.patterns import find_pii, last4, mask_text, verhoeff_valid
 from peopleos.kernel.principal import Principal
+from peopleos.kernel.tasks import waiting
 
 router = APIRouter(tags=["onboarding"])
 WORKFLOW = "onboarding.v1"
@@ -255,7 +256,7 @@ def journeys(
                       (select count(*) from step_run s where s.run_id = r.run_id and s.state = 'done') as steps_done,
                       (select count(*) from step_run s where s.run_id = r.run_id and s.state in ('human','waiting','paused')) as steps_parked,
                       (select count(*) from step_run s where s.run_id = r.run_id and s.human_touch and coalesce(s.human_touch_kind,'') not in ('candidate','employee','manager_confirm')) as back_office_touches,
-                      (select string_agg(distinct s.step_id, ',') from step_run s where s.run_id = r.run_id and s.state in ('human','waiting')) as waiting_on
+                      (select string_agg(distinct s.step_id, ',') from step_run s where s.run_id = r.run_id and s.state in ('human','waiting')) as waiting_step
                  from workflow_run r where r.workflow_id = %s order by r.started_at desc limit 100""",
             (WORKFLOW,),
         ).fetchall()
@@ -283,4 +284,25 @@ def journeys(
             for k2, v in r.items()
         }
 
-    return {"runs": [ser(dict(r)) for r in runs], "not_started": [ser(dict(r)) for r in pending]}
+    out = [ser(dict(r)) for r in runs]
+    _name_waiting(k, p, out)
+    return {"runs": out, "not_started": [ser(dict(r)) for r in pending]}
+
+
+def _name_waiting(k: Kernel, p: Principal, rows: list[dict[str, Any]]) -> None:
+    """`waiting_on` is the person (with their role), the event or "the system" a live run waits
+    on, as the Inbox words it; `waiting_step` keeps the step ids for developers."""
+    for row in rows:
+        row["waiting_on"] = None
+    live = [r for r in rows if r.get("state") in ("running", "waiting", "paused")]
+    if not live:
+        return
+    with k.db.tx(ctx=DbContext.system()) as sys_conn:
+        for row in live:
+            row["waiting_on"] = waiting.short_text(
+                sys_conn,
+                row["run_id"],
+                registry=k.registry,
+                viewer_emp_id=p.emp_id,
+                resolver=k.tasks.resolver,
+            )
