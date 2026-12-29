@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
+import { useMediaQuery } from "../lib/useMediaQuery";
 import { EmptyState } from "./EmptyState";
 
 export interface Column<T> {
@@ -28,11 +29,13 @@ export interface DataTableProps<T> {
  * A table whose header sticks to the top of the scrolling content pane. When the table is wider
  * than its box it scrolls sideways inside its own wrapper instead of widening the page; the wrapper
  * only becomes a scroll container in that case, because a scroll container would otherwise capture
- * the sticky header.
+ * the sticky header. Under 640 px every row becomes a card: the first column as its title, the
+ * others as label and value pairs.
  */
 export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, loading, dense, caption }: DataTableProps<T>) {
   const wrap = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
+  const stack = useMediaQuery("(max-width: 639px)");
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
@@ -53,6 +56,33 @@ export function DataTable<T>({ columns, rows, rowKey, onRowClick, empty, loading
     );
   }
   if (!rows.length) return <>{empty ?? <EmptyState title="Nothing here yet" />}</>;
+  if (stack) {
+    const [first, ...rest] = columns;
+    return (
+      <ul className="divide-y divide-line" aria-label={caption} data-testid="stacked-rows">
+        {rows.map((row) => (
+          <li
+            key={rowKey(row)}
+            role={onRowClick ? "button" : undefined}
+            tabIndex={onRowClick ? 0 : undefined}
+            onClick={onRowClick ? () => onRowClick(row) : undefined}
+            onKeyDown={onRowClick ? (e) => { if (e.key === "Enter") onRowClick(row); } : undefined}
+            className={cn("flex min-w-0 flex-col gap-1.5 px-4 py-3", onRowClick && "cursor-pointer hover:bg-surface-2 focus:bg-surface-2 focus:outline-none")}
+          >
+            <div className={cn("min-w-0 break-words text-sm font-semibold text-ink", first.mono && "num")}>{first.render(row)}</div>
+            <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+              {rest.map((c) => (
+                <Fragment key={c.key}>
+                  <dt className="pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-ink-3">{c.header}</dt>
+                  <dd className={cn("min-w-0 break-words text-ink-2", c.mono && "num")}>{c.render(row)}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    );
+  }
   return (
     <div ref={wrap} className={cn("w-full", wide ? "overflow-x-auto" : "overflow-visible")}>
       <table className="w-full border-collapse text-sm">

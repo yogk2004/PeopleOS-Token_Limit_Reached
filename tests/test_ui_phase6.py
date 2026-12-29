@@ -237,6 +237,10 @@ def test_red_team_reserved_approval_from_chat_is_blocked(page: Page, web_url: st
             json={"reason": "Demo: below the bar on the must-have skills"},
             headers=th,
         )
+        if (
+            r.status_code == 409
+        ):  # a rejection from an earlier run is still waiting for someone else
+            pytest.skip(f"{r.json().get('detail')}; reseed with `peopleos seed --reset`")
         assert r.status_code == 200, r.text
         for _ in range(90):  # the worker turns the request into a reserved task
             task_id = _open_reserved_task_for(web_url, manager)

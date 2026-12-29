@@ -74,19 +74,23 @@ export function AccessPage() {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card padded={false} eyebrow="Fields" title="Classification, encryption, last four" animate={false}>
+          <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead><tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-3"><th className="px-3 py-2">Field</th><th className="px-3 py-2">Class</th><th className="px-3 py-2">Stored</th><th className="px-3 py-2">Notes</th></tr></thead>
             <tbody>{Object.entries(g.fields).map(([f, spec]) => (
               <tr key={f} className="border-b border-line"><td className="num px-3 py-1.5">{f}</td><td className="px-3 py-1.5"><Badge tone={spec.class === "P3" ? "danger" : spec.class === "P2" ? "warn" : "ok"}>{spec.class}</Badge></td><td className="px-3 py-1.5 text-xs">{spec.encrypted ? "AES-256-GCM" : "clear"}{spec.last4 ? " · last 4" : ""}</td><td className="px-3 py-1.5 text-xs text-ink-3">{[spec.model_blind && "model-blind", spec.untrusted && "untrusted input", spec.purpose && `purpose: ${spec.purpose}`].filter(Boolean).join(" · ")}</td></tr>
             ))}</tbody>
           </table>
+          </div>
         </Card>
         <div className="space-y-6">
           <Card padded={false} eyebrow="Reveal rules" title="Who may see a P3 field in clear, and when" animate={false}>
+            <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
               <thead><tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-3"><th className="px-3 py-2">Field</th><th className="px-3 py-2">Roles</th><th className="px-3 py-2">At steps</th></tr></thead>
               <tbody>{Object.entries(g.reveal_rules).map(([f, r]) => <tr key={f} className="border-b border-line"><td className="num px-3 py-1.5">{f}</td><td className="px-3 py-1.5 text-xs">{r.roles.join(", ")}</td><td className="px-3 py-1.5 text-xs">{r.at_steps.join(", ")}</td></tr>)}</tbody>
             </table>
+            </div>
             <p className="px-3 py-2 text-xs text-ink-3">Every reveal is logged with a purpose. Employees see their own P3 masked; the clear copy comes with a DSAR export.</p>
           </Card>
           <Card padded={false} eyebrow={`Reserved registry · v${g.reserved.version}`} title="Decisions only a named human makes" actions={<DocsLink file="SECURITY_AND_PRIVACY.md" anchor="reserved-decisions">Reserved</DocsLink>} animate={false}>

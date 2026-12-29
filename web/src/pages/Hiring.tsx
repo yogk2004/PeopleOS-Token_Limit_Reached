@@ -147,7 +147,7 @@ export function HiringPage() {
         actions={<div className="flex items-center gap-3"><DocsLink file="ADD_A_SERVICE_LINE.md" anchor="the-hiring-example">Hiring pack</DocsLink><Button variant="secondary" onClick={refresh}>Refresh</Button></div>}
       />
       {error && <p role="alert" className="mb-4 text-sm text-danger-700">{error}</p>}
-      <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <nav aria-label="Requisitions" className="surface p-2">
           {reqs === null && <div className="skeleton m-2 h-24" />}
           {reqs?.length === 0 && <EmptyState title="No requisitions" body="Nothing to rank on your requisitions." />}

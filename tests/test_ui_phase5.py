@@ -9,6 +9,7 @@ decision to appear in the chat thread.
 from __future__ import annotations
 
 import re
+import time
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
@@ -57,7 +58,10 @@ def test_chat_leave_balance_then_confirmed_request(page: Page, web_url: str) -> 
     if int(cl.split()[0]) < 1:
         pytest.skip("casual leave exhausted on this database; reseed with `peopleos seed --reset`")
     monday = _next_monday(date.today(), 4)
-    page.get_by_label("Message").fill(f"1 day casual leave from {monday.isoformat()}")
+    # the reference makes the event unique: the event bus ignores a payload it has already seen,
+    # and the same Monday is picked on several calendar days
+    ref = int(time.time()) % 1_000_000
+    page.get_by_label("Message").fill(f"1 day casual leave from {monday.isoformat()} ref {ref}")
     page.get_by_role("button", name="Send").click()
     page.get_by_text("Submit?").last.wait_for()
     _settled_shot(page, "06_chat_confirm")

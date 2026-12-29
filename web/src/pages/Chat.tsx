@@ -1,10 +1,11 @@
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDown, Link2, Send, Unlink } from "lucide-react";
+import { ArrowDown, Link2, MessageSquareShare, Send, Unlink } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { Drawer } from "../components/Dialog";
 import { EmptyState } from "../components/EmptyState";
 import { useToast } from "../components/Toast";
 import { api, fmtDateTime, type ChannelLink, type ChatMessage, type ChatReply } from "../lib/api";
@@ -36,6 +37,7 @@ export function ChatPage() {
   const [error, setError] = useState<string | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   const [unseen, setUnseen] = useState(0);
+  const [channels, setChannels] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const atEndRef = useRef(true);
   const shown = useRef(0);
@@ -123,6 +125,7 @@ export function ChatPage() {
             <h1 className="text-xl">Chat</h1>
           </div>
           <p className="hidden max-w-xl text-xs text-ink-3 xl:block">Ask, request and track. Entitlements come from rules, answers come from the handbook with sources, and every write is confirmed first. Reserved decisions are never completed here.</p>
+          <Button variant="secondary" size="sm" className="lg:hidden" onClick={() => setChannels(true)}><MessageSquareShare size={14} /> Slack &amp; Teams</Button>
         </div>
         <div className="relative min-h-0 flex-1">
           <div ref={list} onScroll={onScroll} className="h-full space-y-3 overflow-y-auto overscroll-contain p-4" aria-live="polite" aria-label="Conversation" data-testid="chat-messages">
@@ -136,7 +139,7 @@ export function ChatPage() {
                 <motion.div key={`${m.source}-${m.id}`} data-message={m.direction} variants={fadeUp} initial="hidden" animate="show" className={cn("flex", m.direction === "in" ? "justify-end" : "justify-start")}>
                   {m.direction === "in" ? (
                     <div className="max-w-[75%] rounded-2xl rounded-br-sm bg-primary px-4 py-2 text-sm text-sand-0 shadow-sm">
-                      <p className="whitespace-pre-wrap">{m.text}</p>
+                      <p className="whitespace-pre-wrap break-words">{m.text}</p>
                       <p className="mt-1 text-right text-[10px] text-sand-0/70">{fmtDateTime(m.created_at)} · {m.channel}</p>
                     </div>
                   ) : (
@@ -171,7 +174,7 @@ export function ChatPage() {
           </div>
           <div className="flex gap-2">
             <input aria-label="Message" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Message PeopleOS…" className="h-11 w-full rounded-md border border-line-strong bg-surface px-3 text-ink placeholder:text-ink-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-focus/40" />
-            <Button type="submit" loading={busy} aria-label="Send" className="h-11"><Send size={16} /> Send</Button>
+            <Button type="submit" loading={busy} aria-label="Send" className="h-11 shrink-0"><Send size={16} /> Send</Button>
           </div>
           <p className="mt-2 text-xs text-ink-3">Identifiers such as phone or PAN numbers are masked before anything is stored or sent to a model. Complaints are routed confidentially and never kept in this history.</p>
         </form>
@@ -179,6 +182,9 @@ export function ChatPage() {
       <aside className="hidden min-h-0 w-80 shrink-0 overflow-y-auto overscroll-contain lg:block" aria-label="Slack and Teams">
         <ChannelsPanel userName={me?.name ?? ""} />
       </aside>
+      <Drawer open={channels} onClose={() => setChannels(false)} title="Slack and Teams" description="Link the chat to where you already work.">
+        <ChannelsPanel userName={me?.name ?? ""} />
+      </Drawer>
     </div>
   );
 }
@@ -198,7 +204,7 @@ function BotCard({ message, onAction, busy }: { message: ChatMessage; onAction: 
           <span className="font-semibold text-ink">{p.title ?? message.text.split("\n")[0]}</span>
         </div>
       )}
-      <p className="whitespace-pre-wrap text-ink">{text}</p>
+      <p className="whitespace-pre-wrap break-words text-ink">{text}</p>
       {facts.length > 0 && (
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-md bg-surface-2 p-3 text-xs">
           {facts.map(([k, v]) => (
@@ -211,7 +217,7 @@ function BotCard({ message, onAction, busy }: { message: ChatMessage; onAction: 
         <div className="mt-3 flex flex-wrap gap-2">
           {actions.map((a) =>
             a.url ? (
-              <Link key={a.id} to={a.url.replace(/^https?:\/\/[^/]+/, "")} className="inline-flex h-8 items-center rounded-md border border-line px-3 text-xs font-semibold text-ink hover:bg-surface-2">
+              <Link key={a.id} to={a.url.replace(/^https?:\/\/[^/]+/, "")} className="tap inline-flex h-8 items-center rounded-md border border-line px-3 text-xs font-semibold text-ink hover:bg-surface-2">
                 {a.label}
               </Link>
             ) : (
@@ -221,7 +227,7 @@ function BotCard({ message, onAction, busy }: { message: ChatMessage; onAction: 
             ),
           )}
           {p.link && actions.every((a) => !a.url) && (
-            <Link to={p.link.replace(/^https?:\/\/[^/]+/, "")} className="inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold text-primary hover:underline">
+            <Link to={p.link.replace(/^https?:\/\/[^/]+/, "")} className="tap inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold text-primary hover:underline">
               Open →
             </Link>
           )}
@@ -242,7 +248,7 @@ function FactRow({ k, v }: { k: string; v: string }) {
   return (
     <>
       <dt className="text-ink-3">{k}</dt>
-      <dd className="font-semibold text-ink">{v}</dd>
+      <dd className="min-w-0 break-words font-semibold text-ink">{v}</dd>
     </>
   );
 }

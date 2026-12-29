@@ -29,3 +29,9 @@ export const slideFromRight: Variants = {
   show: { x: 0, opacity: 1, transition: { duration: durations.slow, ease } },
   exit: { x: 24, opacity: 0, transition: { duration: durations.base, ease } },
 };
+
+export const slideFromLeft: Variants = {
+  hidden: { x: -24, opacity: 0 },
+  show: { x: 0, opacity: 1, transition: { duration: durations.slow, ease } },
+  exit: { x: -24, opacity: 0, transition: { duration: durations.base, ease } },
+};

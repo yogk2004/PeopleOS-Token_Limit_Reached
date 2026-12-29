@@ -129,15 +129,15 @@ export function DashboardPage() {
       />
 
       <div className="mb-5 flex flex-wrap items-center gap-3" role="group" aria-label="Scope">
-        <div className="flex overflow-hidden rounded-md border border-line text-sm">
+        <div className="flex max-w-full overflow-x-auto rounded-md border border-line text-sm">
           {WINDOWS.map((w) => (
-            <button key={w} type="button" onClick={() => setDays(w)} aria-pressed={days === w} className={cn("px-3 py-1.5 transition-colors", days === w ? "bg-primary-soft font-semibold text-ink" : "text-ink-2 hover:bg-surface-2")}>
+            <button key={w} type="button" onClick={() => setDays(w)} aria-pressed={days === w} className={cn("shrink-0 whitespace-nowrap px-3 py-1.5 transition-colors", days === w ? "bg-primary-soft font-semibold text-ink" : "text-ink-2 hover:bg-surface-2")}>
               {w === 365 ? "Last year" : `Last ${w} days`}
             </button>
           ))}
         </div>
-        <div className="flex overflow-hidden rounded-md border border-line text-sm">
-          <button type="button" onClick={() => setSource("live")} aria-pressed={source === "live"} className={cn("px-3 py-1.5 transition-colors", source === "live" ? "bg-primary-soft font-semibold text-ink" : "text-ink-2 hover:bg-surface-2")}>Live runs</button>
+        <div className="flex max-w-full overflow-x-auto rounded-md border border-line text-sm">
+          <button type="button" onClick={() => setSource("live")} aria-pressed={source === "live"} className={cn("shrink-0 whitespace-nowrap px-3 py-1.5 transition-colors", source === "live" ? "bg-primary-soft font-semibold text-ink" : "text-ink-2 hover:bg-surface-2")}>Live runs</button>
           <button type="button" onClick={() => setSource("benchmark")} aria-pressed={source === "benchmark"} disabled={!bench} title={bench ? `benchmark ${bench.tag}` : "no benchmark stored yet: run `peopleos benchmark run`"} className={cn("px-3 py-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50", source === "benchmark" ? "bg-primary-soft font-semibold text-ink" : "text-ink-2 hover:bg-surface-2")}>Latest benchmark</button>
         </div>
         <Badge tone={source === "benchmark" ? "accent" : "primary"} dot>{sourceLabel}</Badge>
@@ -149,7 +149,7 @@ export function DashboardPage() {
         )}
       </div>
 
-      <motion.div variants={stagger(0.04)} initial="hidden" animate="show" className={cn("mb-6 grid gap-3 lg:grid-cols-[1.4fr_repeat(3,1fr)] xl:grid-cols-[1.6fr_repeat(4,1fr)] transition-opacity", faded && "opacity-60")}>
+      <motion.div variants={stagger(0.04)} initial="hidden" animate="show" className={cn("mb-6 grid gap-3 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] xl:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))] transition-opacity", faded && "opacity-60")}>
         <motion.div variants={fadeUp} className="surface flex flex-col justify-between gap-2 p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="eyebrow">Per completed workflow</span>
@@ -189,7 +189,7 @@ export function DashboardPage() {
         </ChartFrame>
       </div>
 
-      <div className="mb-6 grid gap-4 xl:grid-cols-[1fr_1.3fr]">
+      <div className="mb-6 grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
         <ChartFrame faded={faded} title="Runs per day" subtitle={`workflow runs started, last ${days} days, live`} legend={[{ label: "completed", swatch: "bar" }, { label: "still open or failed", swatch: "muted" }]} table={{ columns: ["Day", "Started", "Completed", "INR"], rows: s.cost.daily.map((d) => [d.day, d.runs, d.completed, inr(d.cost_inr)]) }} note={source === "benchmark" ? "The daily view always shows the live window; a benchmark's runs all start on the day it ran." : undefined}>
           <Columns points={daily} />
         </ChartFrame>

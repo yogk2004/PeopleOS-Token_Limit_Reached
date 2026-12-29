@@ -1,12 +1,13 @@
 import { motion } from "motion/react";
-import { Activity, BookOpen, Briefcase, CalendarDays, ChevronDown, DoorOpen, Eye, Inbox, LayoutDashboard, LogOut, MessageSquare, Moon, Palette, Power, ScrollText, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
+import { Activity, BookOpen, Briefcase, CalendarDays, ChevronDown, DoorOpen, Eye, Inbox, LayoutDashboard, LogOut, Menu, MessageSquare, Moon, Palette, Power, ScrollText, ShieldCheck, Sun, UserPlus, Users } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { type Me } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { cn } from "../lib/cn";
 import { useTheme } from "../lib/theme";
 import { Badge } from "./Badge";
+import { Drawer } from "./Dialog";
 import { docsBase } from "./DocsLink";
 
 interface NavItem { to: string; label: string; icon: ReactNode; roles?: string[]; soon?: boolean }
@@ -41,11 +42,13 @@ export function Logo({ compact }: { compact?: boolean }) {
   );
 }
 
-export function ThemeToggle() {
+export function ThemeToggle({ withLabel }: { withLabel?: boolean }) {
   const { theme, toggle } = useTheme();
+  const label = `Switch to ${theme === "dark" ? "light" : "dark"} theme`;
   return (
-    <button onClick={toggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} className="flex size-11 items-center justify-center rounded-md text-ink-2 hover:bg-surface-2 hover:text-ink">
+    <button onClick={toggle} aria-label={label} className={cn("flex min-h-11 items-center justify-center gap-2 rounded-md text-ink-2 hover:bg-surface-2 hover:text-ink", withLabel ? "px-3 text-sm font-semibold" : "size-11")}>
       {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+      {withLabel && (theme === "dark" ? "Light theme" : "Dark theme")}
     </button>
   );
 }
@@ -89,6 +92,27 @@ export function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate?: 
   );
 }
 
+/** The icon-only navigation of the tablet rail; the label is the tooltip and the accessible name. */
+function RailNav({ items }: { items: NavItem[] }) {
+  return (
+    <ul className="flex flex-col items-center gap-1">
+      {items.map((n) => (
+        <li key={n.to}>
+          <NavLink
+            to={n.to}
+            end={n.to === "/"}
+            title={n.label}
+            aria-label={n.label}
+            className={({ isActive }) => cn("flex size-11 items-center justify-center rounded-md transition-colors", isActive ? "bg-primary-soft text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink")}
+          >
+            {n.icon}
+          </NavLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function DocsMenu({ docs }: { docs: string }) {
   return (
     <details className="group rounded-md text-sm text-ink-2">
@@ -125,19 +149,31 @@ export function useDocsBase(): string {
   return docs;
 }
 
+function initials(name: string | undefined): string {
+  return (name ?? "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "·";
+}
+
 /**
  * The shell is exactly one viewport tall and never scrolls itself: the header and the sidebar stay
  * put, the sidebar's navigation scrolls between a fixed logo and a pinned footer (Docs menu and the
  * account card), and the content pane (<main>) is the only thing that scrolls on a page.
+ *
+ * Three widths: from 1024 px the full sidebar; between 768 and 1023 px an icon rail whose Docs and
+ * account buttons open the menu drawer; under 768 px a top bar whose hamburger opens the same
+ * drawer (navigation, Docs, account card, theme, sign out).
  */
 export function AppShell() {
   const { me, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const docs = useDocsBase();
   const items = navFor(me);
+  const [menu, setMenu] = useState(false);
+  useEffect(() => { setMenu(false); }, [location.pathname]);
+  const signOut = () => { setMenu(false); logout(); navigate("/login"); };
   return (
     <div className="flex h-dvh overflow-hidden">
-      <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-surface max-md:hidden" aria-label="Sidebar">
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface lg:flex" aria-label="Sidebar">
         <div className="shrink-0 px-5 pt-4 pb-2"><Logo /></div>
         <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3" aria-label="Main">
           <NavList items={items} />
@@ -147,21 +183,46 @@ export function AppShell() {
           <AccountCard me={me} />
         </div>
       </aside>
+      <aside className="hidden w-16 shrink-0 flex-col items-center border-r border-line bg-surface md:flex lg:hidden" aria-label="Sidebar">
+        <div className="shrink-0 py-4"><Logo compact /></div>
+        <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2" aria-label="Main">
+          <RailNav items={items} />
+        </nav>
+        <div className="flex shrink-0 flex-col items-center gap-1 border-t border-line py-3">
+          <button type="button" onClick={() => setMenu(true)} title="Docs" aria-label="Docs" className="flex size-11 items-center justify-center rounded-md text-ink-2 hover:bg-surface-2 hover:text-ink"><BookOpen size={18} /></button>
+          <button type="button" onClick={() => setMenu(true)} title={me?.name} aria-label="Account" className="flex size-11 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-ink hover:brightness-95">{initials(me?.name)}</button>
+        </div>
+      </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface/80 px-4 backdrop-blur md:px-6">
-          <div className="md:hidden"><Logo compact /></div>
-          <div className="hidden truncate text-sm text-ink-3 md:block">Every agent action passes the policy check. Reserved decisions wait for a named human.</div>
-          <div className="flex shrink-0 items-center gap-1">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/80 px-2 backdrop-blur md:px-6">
+          <div className="flex items-center gap-1 md:hidden">
+            <button type="button" onClick={() => setMenu(true)} aria-label="Open menu" className="flex size-11 items-center justify-center rounded-md text-ink-2 hover:bg-surface-2 hover:text-ink"><Menu size={20} /></button>
+            <Logo compact />
+          </div>
+          <div className="hidden truncate text-sm text-ink-3 lg:block">Every agent action passes the policy check. Reserved decisions wait for a named human.</div>
+          <div className="hidden shrink-0 items-center gap-1 md:flex">
             <ThemeToggle />
-            <button onClick={() => { logout(); navigate("/login"); }} className="flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold text-ink-2 hover:bg-surface-2 hover:text-ink">
+            <button onClick={signOut} className="flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold text-ink-2 hover:bg-surface-2 hover:text-ink">
               <LogOut size={16} /> Sign out
             </button>
           </div>
+          <div className="md:hidden"><ThemeToggle /></div>
         </header>
-        <motion.main initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 md:px-8">
+        <motion.main initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 md:px-8">
           <Outlet />
         </motion.main>
       </div>
+      <Drawer open={menu} onClose={() => setMenu(false)} side="left" title={<Logo />} label="Menu">
+        <nav aria-label="Menu"><NavList items={items} onNavigate={() => setMenu(false)} /></nav>
+        <div className="mt-4 border-t border-line pt-3"><DocsMenu docs={docs} /></div>
+        <AccountCard me={me} className="mt-3" />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+          <ThemeToggle withLabel />
+          <button onClick={signOut} className="flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold text-ink-2 hover:bg-surface-2 hover:text-ink">
+            <LogOut size={16} /> Sign out
+          </button>
+        </div>
+      </Drawer>
     </div>
   );
 }
@@ -169,12 +230,12 @@ export function AppShell() {
 export function PageHeader({ title, eyebrow, lead, actions }: { title: ReactNode; eyebrow?: ReactNode; lead?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div className="max-w-2xl">
+      <div className="min-w-0 max-w-2xl">
         {eyebrow && <div className="eyebrow mb-1">{eyebrow}</div>}
-        <h1>{title}</h1>
+        <h1 className="break-words">{title}</h1>
         {lead && <p className="mt-2 text-ink-2">{lead}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
