@@ -1,4 +1,5 @@
-"""`peopleos hardware show|check|set|pull`: which local model fits this machine, measured."""
+"""`peopleos hardware show|check|plan|set|pull`: what this machine is and which local models fit it,
+measured where possible and labelled estimated elsewhere."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from peopleos.kernel.hardware import gpu_info
+from peopleos.kernel.hardware import MachineSpecs
 from peopleos.settings import REPO_ROOT, get_settings
 
 hardware_app = typer.Typer(
@@ -37,14 +38,17 @@ def _ollama() -> Any:
     return OllamaProvider("ollama", cfg.providers["ollama"], env=provider_env(get_settings()))
 
 
-def measure(profile_key: str) -> dict[str, Any]:
-    """Collect RAM, GPU, Ollama and model facts for a profile. Reads only; changes nothing."""
-    import psutil
+def measure(
+    profile_key: str, *, measure_models: bool = False, specs: MachineSpecs | None = None
+) -> dict[str, Any]:
+    """Collect RAM, GPU, CPU, disk, Ollama and model facts for a profile; classify every local
+    model in the catalogue and, when asked, measure the installed runnable ones with one short
+    call each. Reads only; changes nothing. `specs` may be injected (tests, what-if)."""
+    from peopleos.kernel.hardware import classify, measure_model
 
     cfg, profiles = _configs()
     profile = profiles.get(profile_key)
-    vm = psutil.virtual_memory()
-    gpu = gpu_info()
+    specs = specs or MachineSpecs.live()
     ollama = _ollama()
     health = ollama.health()
     installed = {m["name"] for m in (ollama.installed_models() if health.get("ok") else [])}
@@ -54,8 +58,20 @@ def measure(profile_key: str) -> dict[str, Any]:
         for m in wanted
         if m.name not in installed
     ]
+    local_models = [m for m in cfg.models.values() if cfg.is_local(m)]
+    measured: dict[str, dict[str, Any]] = {}
+    if measure_models and health.get("ok"):
+        for m in local_models:
+            if m.name in installed and classify(m, specs, installed, ollama_ok=True).runnable:
+                measured[m.key] = measure_model(ollama, m)
+    fits = [
+        classify(
+            m, specs, installed, measured=measured.get(m.key), ollama_ok=bool(health.get("ok"))
+        )
+        for m in local_models
+    ]
     model_ram = float(profile.expected_ram_gb.get("ollama_model", 0))
-    available = vm.available / 1e9
+    available = specs.ram_available_gb or 0.0
     if not health.get("ok"):
         verdict = "ollama-unreachable"
     elif missing:
@@ -64,16 +80,31 @@ def measure(profile_key: str) -> dict[str, Any]:
         verdict = "tight-memory"
     else:
         verdict = "ok"
+    gpu = (
+        {
+            "name": specs.gpu_name,
+            "vram_total_gb": specs.vram_total_gb,
+            "vram_used_gb": specs.vram_used_gb,
+        }
+        if specs.vram_total_gb
+        else None
+    )
     return {
         "profile": profile_key,
-        "host_os": f"{platform.system()} {platform.release()}",
-        "cpus": psutil.cpu_count(),
-        "ram_total_gb": round(vm.total / 1e9, 2),
-        "ram_available_gb": round(available, 2),
+        "host_os": specs.host_os or f"{platform.system()} {platform.release()}",
+        "cpus": specs.cpus,
+        "cpu_name": specs.cpu_name,
+        "ram_total_gb": specs.ram_total_gb,
+        "ram_available_gb": specs.ram_available_gb,
         "gpu": gpu,
+        "disk_free_gb": specs.disk_free_gb,
+        "disk_total_gb": specs.disk_total_gb,
         "ollama": health,
         "models_installed": sorted(installed),
         "models_missing": missing,
+        "models": [f.as_dict() for f in fits],
+        "measured": sorted(measured),
+        "specs": specs.as_dict(),
         "expected_total_ram_gb": profile.expected_total_ram_gb,
         "expected_model_ram_gb": model_ram,
         "expected_vram_gb": profile.expected_vram_gb,
@@ -104,7 +135,19 @@ def _record(m: dict[str, Any]) -> str:
                     Jsonb(m["models_installed"]),
                     Jsonb(m["models_missing"]),
                     m["verdict"],
-                    Jsonb({"cpus": m["cpus"], "gpu": m["gpu"], "ollama_ok": m["ollama"].get("ok")}),
+                    Jsonb(
+                        {
+                            "cpus": m["cpus"],
+                            "cpu_name": m.get("cpu_name"),
+                            "gpu": m["gpu"],
+                            "ollama_ok": m["ollama"].get("ok"),
+                            "disk_free_gb": m.get("disk_free_gb"),
+                            "disk_total_gb": m.get("disk_total_gb"),
+                            "specs": m.get("specs"),
+                            "models": m.get("models", []),
+                            "measured": m.get("measured", []),
+                        }
+                    ),
                 ),
             )
         return "recorded in hardware_measurement"
@@ -183,11 +226,17 @@ def check(
     record: bool = typer.Option(
         True, "--record/--no-record", help="store the measurement in the database"
     ),
+    measure_models: bool = typer.Option(
+        True,
+        "--measure/--no-measure",
+        help="load each installed runnable model once and time one short answer",
+    ),
     as_json: bool = typer.Option(False, "--json", help="machine-readable output"),
 ) -> None:
-    """Measure this machine against a profile: RAM, GPU, Ollama, installed models, memory budget."""
+    """Measure this machine against a profile: RAM, GPU, CPU, disk, Ollama, installed models and
+    what every local model in the catalogue is here (installed, downloadable, cannot run)."""
     key = profile or get_settings().hardware_profile
-    m = measure(key)
+    m = measure(key, measure_models=measure_models)
     note = _record(m) if record else "not recorded (--no-record)"
     if write:
         _write_measured(key, m["ram_total_gb"], (m["gpu"] or {}).get("vram_total_gb"))
@@ -198,8 +247,16 @@ def check(
         t = Table(title=f"hardware check: profile {key}")
         t.add_column("check")
         t.add_column("result")
-        t.add_row("host", f"{m['host_os']}, {m['cpus']} CPUs")
+        t.add_row(
+            "host", f"{m['host_os']}, {m['cpus']} CPUs ({m.get('cpu_name') or 'unknown CPU'})"
+        )
         t.add_row("RAM", f"{m['ram_total_gb']} GB total, {m['ram_available_gb']} GB available now")
+        t.add_row(
+            "disk",
+            f"{m['disk_free_gb']} GB free of {m['disk_total_gb']} GB where Ollama keeps its weights"
+            if m.get("disk_free_gb") is not None
+            else "not readable",
+        )
         gpu = m["gpu"]
         t.add_row(
             "GPU",
@@ -233,6 +290,7 @@ def check(
         )
         t.add_row("verdict", f"[{colour}]{m['verdict']}[/{colour}]")
         console.print(t)
+        console.print(_fit_table(m))
         console.print(note)
         if m["verdict"] == "models-missing":
             console.print(
@@ -248,6 +306,97 @@ def check(
             )
     if m["verdict"] in ("models-missing", "ollama-unreachable"):
         raise typer.Exit(1)
+
+
+def _fit_table(m: dict[str, Any]) -> Table:
+    """Every local model in the catalogue and what it is on this machine."""
+    t = Table(title="local models on this machine")
+    for col in ("model", "status", "speed", "RAM need", "download", "licence", "why"):
+        t.add_column(col)
+    colour = {"installed": "green", "downloadable": "yellow", "cannot_run": "red"}
+    for f in m.get("models", []):
+        if f.get("tokens_per_s") is not None:
+            speed = f"{f['tokens_per_s']:g} tok/s ({f['speed_source']})"
+            if f["speed_source"] == "measured":
+                if f.get("first_token_s") is not None:
+                    speed += f", first token {f['first_token_s']:g} s incl. load"
+                if f.get("peak_ram_gb") is not None:
+                    speed += f", peak RAM {f['peak_ram_gb']:g} GB"
+        else:
+            speed = "-"
+        t.add_row(
+            f["key"],
+            f"[{colour.get(f['status'], 'white')}]{f['status']}[/{colour.get(f['status'], 'white')}]"
+            + (" (borderline)" if f.get("borderline") else ""),
+            speed,
+            f"{f['ram_needed_gb']:g} GB" if f.get("ram_needed_gb") else "?",
+            f"{f['download_gb']:g} GB" if f.get("download_gb") else "-",
+            (f.get("licence") or "?") + (" (vetted)" if f.get("licence_vetted") else ""),
+            f["reason"],
+        )
+    return t
+
+
+@hardware_app.command("plan")
+def plan(
+    profile: str | None = typer.Option(None, "--profile", "-p"),
+    ram_gb: float | None = typer.Option(
+        None, "--ram-gb", help="what-if: pretend this much RAM in total"
+    ),
+    vram_gb: float | None = typer.Option(None, "--vram-gb", help="what-if: pretend this much VRAM"),
+    as_json: bool = typer.Option(False, "--json", help="machine-readable output"),
+) -> None:
+    """What fits here and who the router would pick now, without changing anything. With
+    --ram-gb/--vram-gb the figures are injected (a what-if) and say so."""
+    from peopleos.kernel.errors import DatabaseUnavailable
+    from peopleos.kernel.models.admin import choices, snapshot
+    from peopleos.kernel.models.gateway import build_gateway
+
+    key = profile or get_settings().hardware_profile
+    specs = MachineSpecs.injected(ram_gb, vram_total_gb=vram_gb) if ram_gb else None
+    m = measure(key, specs=specs)
+    gw = build_gateway(hardware_profile=key)
+    snap = snapshot(gw, specs=specs or MachineSpecs.live())
+    try:  # measured capability and latency live in the database; without it the priors stand
+        from peopleos.kernel.db import DbContext, get_db
+
+        with get_db().tx(ctx=DbContext.system()) as conn:
+            gw.refresh_pool(conn, capacity=snap.capacity())
+    except DatabaseUnavailable:
+        gw.refresh_pool(capacity=snap.capacity())
+    picks = choices(gw)
+    if as_json:
+        console.print_json(
+            json.dumps({**m, "choices": picks, "apply_plan": [i.as_dict() for i in snap.plan]})
+        )
+        return
+    console.print(
+        f"[bold]machine[/bold] ({m['specs']['source']}): {m['ram_total_gb']} GB RAM, "
+        f"{m['ram_available_gb']} GB free, VRAM {(m['gpu'] or {}).get('vram_total_gb') or 0} GB, "
+        f"disk free {m['disk_free_gb']} GB; Ollama {'up' if m['ollama'].get('ok') else 'down'}"
+    )
+    console.print(_fit_table(m))
+    t = Table(title="who would answer now")
+    for col in ("task class", "tier", "chosen", "est INR per 1,000 calls", "why"):
+        t.add_column(col)
+    for c in picks:
+        t.add_row(
+            c["task_class"],
+            c["tier"],
+            c["chosen"] or "[red]nobody: a named human[/red]",
+            f"{c['est_cost_inr_per_1000']:.2f}" if c["est_cost_inr_per_1000"] is not None else "-",
+            c["reason"],
+        )
+    console.print(t)
+    if snap.plan:
+        console.print("[bold]`peopleos models apply` would:[/bold]")
+        for i in snap.plan:
+            flag = f" [yellow](blocked: {i.blocked})[/yellow]" if i.blocked else ""
+            console.print(f"  - {i.kind} {i.subject}: {i.detail}{flag}")
+    else:
+        console.print(
+            "`peopleos models apply` has nothing to do: the running set matches the files."
+        )
 
 
 @hardware_app.command("set")

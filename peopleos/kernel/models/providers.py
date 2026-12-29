@@ -461,6 +461,7 @@ class GeminiProvider(_HttpProvider):
             return {"ok": False, "detail": mask_text(str(exc))[0][:200]}
 
 
+HttpProvider = _HttpProvider  # the adapters that hold a client and an environment
 PROVIDER_TYPES: dict[str, Callable[..., ModelProvider]] = {
     "ollama": OllamaProvider,
     "openai_compatible": OpenAICompatibleProvider,

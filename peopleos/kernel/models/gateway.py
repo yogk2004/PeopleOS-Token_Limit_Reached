@@ -35,13 +35,16 @@ from peopleos.kernel.models.config import (
     ModelConfig,
     ModelsConfig,
     ProviderConfig,
+    clear_config_caches,
     load_hardware_profiles,
     load_models_config,
 )
 from peopleos.kernel.models.cost import CostMeter, Priced
 from peopleos.kernel.models.egress import EgressFilter, EgressResult, TokenVault
 from peopleos.kernel.models.providers import (
+    PROVIDER_TYPES,
     ChatMessage,
+    HttpProvider,
     ModelProvider,
     ModelRequest,
     ModelResponse,
@@ -50,6 +53,7 @@ from peopleos.kernel.models.providers import (
 )
 from peopleos.kernel.models.router import (
     DEFAULT_CLASSES,
+    REFRESH_CHECK_SECONDS,
     Candidate,
     Capacity,
     Plan,
@@ -133,7 +137,11 @@ class GatewayCall:
 
 
 def provider_env(settings: Settings) -> dict[str, str]:
-    """Environment for the adapters: settings (from .env) win over the process environment."""
+    """Environment for the adapters: settings (from .env) win over the process environment, and
+    any `*_API_KEY` / `*_BASE_URL` line in `.env` is read fresh so a key set by the Models page or
+    `peopleos models key set` counts without a restart (custom providers have no settings field)."""
+    from peopleos.kernel.models.keys import KEY_SUFFIXES, read_env_file
+
     env = dict(os.environ)
     for var, value in {
         "OLLAMA_BASE_URL": settings.ollama_base_url,
@@ -145,7 +153,15 @@ def provider_env(settings: Settings) -> dict[str, str]:
     }.items():
         if value:
             env[var] = value
+    for var, value in read_env_file().items():
+        if var.endswith(KEY_SUFFIXES) and value:
+            env[var] = value
     return env
+
+
+def _same_env(provider: HttpProvider, env: dict[str, str], pcfg: ProviderConfig) -> bool:
+    names = (pcfg.api_key_env, pcfg.api_key_env_fallback, pcfg.base_url_env)
+    return all(not n or provider.env.get(n, "") == env.get(n, "") for n in names)
 
 
 class ModelGateway:
@@ -183,6 +199,8 @@ class ModelGateway:
             config, providers, lambda: self.settings, self.cost, profile=self.profile
         )
         self.router.refresh(capacity=capacity)  # live look now; build_kernel re-reads from the DB
+        self._config_stamp = self._stamp()
+        self._last_stamp_check = time.monotonic()
         self._rules_only_cache: tuple[float, bool] | None = None
         self._cooldown: dict[
             str, float
@@ -200,6 +218,75 @@ class ModelGateway:
         and reload measured quality and latency. Called at API and worker start, after every
         hardware check (picked up within 30 s), and by tests."""
         return self.router.refresh(conn, capacity=capacity)
+
+    # ---- live configuration -------------------------------------------------------------------
+    @staticmethod
+    def _stamp() -> tuple[float, float]:
+        """Modification times of the local override file and `.env`: a change means a reload."""
+        from peopleos.kernel.models.keys import env_path
+        from peopleos.kernel.models.local_config import local_path
+
+        def mtime(path: Any) -> float:
+            try:
+                return float(path.stat().st_mtime)
+            except OSError:
+                return 0.0
+
+        return (mtime(local_path()), mtime(env_path()))
+
+    def reload(
+        self,
+        conn: psycopg.Connection[Any] | None = None,
+        *,
+        config: ModelsConfig | None = None,
+    ) -> None:
+        """Re-read the catalogue with the local override and `.env`, rebuild only the adapters
+        whose configuration or key changed (the rest, test fakes included, stay), and refresh the
+        pool. The API calls this after apply or a key change; every process also calls it within
+        30 s of either file changing, so nothing needs a restart."""
+        clear_config_caches()
+        config = config or load_models_config()
+        env = provider_env(self.settings)
+        providers: dict[str, ModelProvider] = {}
+        rebuilt: list[str] = []
+        for name, pcfg in config.providers.items():
+            old = self.providers.get(name)
+            if old is not None and not isinstance(old, HttpProvider) and old.config == pcfg:
+                providers[name] = old  # a scripted fake or an injected adapter stays as it is
+            elif isinstance(old, HttpProvider) and old.config == pcfg and _same_env(old, env, pcfg):
+                providers[name] = old
+            else:
+                client = old.client if isinstance(old, HttpProvider) else None
+                providers[name] = PROVIDER_TYPES[pcfg.type](name, pcfg, client=client, env=env)
+                rebuilt.append(name)
+        pinned = self.router.capacity if self.router.pinned else None
+        self.providers = providers
+        self.config = config
+        self.cost.config = config
+        self.router = Router(
+            config, providers, lambda: self.settings, self.cost, profile=self.profile
+        )
+        self.router.refresh(conn, capacity=pinned)
+        self._config_stamp = self._stamp()
+        self._last_stamp_check = time.monotonic()
+        log.info(
+            "model gateway reloaded: %d model(s), preference %s, adapters rebuilt: %s",
+            len(config.models),
+            config.routing.preference,
+            ", ".join(rebuilt) or "none",
+            extra={"run_id": ""},
+        )
+
+    def maybe_reload(self, conn: psycopg.Connection[Any] | None = None) -> bool:
+        """Reload when `config/models.local.yaml` or `.env` changed (checked at most every 30 s)."""
+        now = time.monotonic()
+        if now - self._last_stamp_check < REFRESH_CHECK_SECONDS:
+            return False
+        self._last_stamp_check = now
+        if self._stamp() != self._config_stamp:
+            self.reload(conn)
+            return True
+        return False
 
     # ---- rules-only switch ----------------------------------------------------------------------
     def rules_only(self, conn: psycopg.Connection[Any]) -> bool:
@@ -354,6 +441,7 @@ class ModelGateway:
             raise ConfigError(
                 f"tier {tier} serves task classes {tier_cfg.allowed_task_classes}, not {task_class!r}"
             )
+        self.maybe_reload(conn)
         self.router.maybe_refresh(conn)
         classes = set(data_classes)
         egress = self.egress.prepare(

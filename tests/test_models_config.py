@@ -57,8 +57,9 @@ def test_router_orders_the_4gb_laptop_local_first_then_cheapest_hosted():
         "gemini-3.5-flash",
     ]
     out = {c.key: c.excluded for c in plan.candidates if c.excluded}
-    assert out["qwen2.5-7b-local"].startswith("not installed")
-    assert out["qwen2.5-14b-local"].startswith("not installed")
+    # the bigger local models are opt-in (enable them on the Models page once they fit)
+    assert out["qwen2.5-7b-local"].startswith("disabled")
+    assert out["qwen2.5-14b-local"].startswith("disabled")
     assert out["gemini-3.1-pro-preview"].startswith("disabled")
     costs = [c.est_cost_inr for c in plan.order]
     assert costs == sorted(costs) and costs[0] > 0

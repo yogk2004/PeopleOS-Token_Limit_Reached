@@ -1,4 +1,5 @@
-"""`peopleos models list|route|test|eval|payloads|costs|calibration|rules-only`: the gateway, measured."""
+"""`peopleos models list|route|test|eval|plan|apply|key|payloads|costs|calibration|rules-only`: the
+gateway, measured; the local override file applied; keys stored without ever being shown."""
 
 from __future__ import annotations
 
@@ -739,6 +740,171 @@ def rules_only(
         f"rules-only mode is [bold]{'ON' if current else 'off'}[/bold]"
         + (" (forced by MODELS_RULES_ONLY in .env)" if gw.settings.models_rules_only else "")
     )
+
+
+# ---------------------------------------------------------------------------------- plan / apply
+def _plan_table(items: list[Any], *, with_done: bool) -> Table:
+    t = Table(title="plan" if not with_done else "applied")
+    cols = ["action", "model / setting", "detail", "size"] + (["result"] if with_done else [])
+    for col in cols:
+        t.add_column(col)
+    for i in items:
+        detail = i.detail + (f" [yellow](blocked: {i.blocked})[/yellow]" if i.blocked else "")
+        row = [i.kind, i.subject, detail, f"{i.size_gb:g} GB" if i.size_gb else ""]
+        if with_done:
+            row.append(i.done)
+        t.add_row(*row)
+    return t
+
+
+@models_app.command("plan")
+def plan_cmd(
+    as_json: bool = typer.Option(False, "--json", help="machine-readable output"),
+) -> None:
+    """What config/models.local.yaml changes on top of config/models.yaml and what `apply` would
+    do about it (downloads with sizes, keys that are missing). Nothing is changed."""
+    from peopleos.kernel.models.admin import snapshot
+
+    gw = _gateway()
+    snap = snapshot(gw)
+    if as_json:
+        console.print_json(
+            json.dumps(
+                {
+                    "local_file": gw.config.local_path,
+                    "overrides": gw.config.local_overrides,
+                    "plan": [i.as_dict() for i in snap.plan],
+                    "disk_free_gb": snap.specs.disk_free_gb,
+                }
+            )
+        )
+        return
+    console.print(
+        f"local file: {gw.config.local_path} "
+        f"({'present' if gw.config.local_overrides else 'absent or empty'})"
+    )
+    if not snap.plan:
+        console.print("[green]nothing to do[/green]: the running set matches the files")
+        return
+    console.print(_plan_table(snap.plan, with_done=False))
+    pulls = [i for i in snap.plan if i.kind == "pull" and not i.blocked]
+    if pulls:
+        total = sum(i.size_gb or 0 for i in pulls)
+        console.print(
+            f"downloads: {len(pulls)}, about {total:g} GB; disk free {snap.specs.disk_free_gb} GB"
+        )
+
+
+@models_app.command("apply")
+def apply_cmd(
+    yes: bool = typer.Option(False, "--yes", "-y", help="skip the download confirmation"),
+) -> None:
+    """Make the running system match the files: pull missing local models that fit (size printed,
+    disk checked, vetted licences only), test enabled hosted keys with one token, reload the pool.
+    Idempotent: run it twice and the second run finds nothing to do. Audited."""
+    from peopleos.kernel.errors import DatabaseUnavailable
+    from peopleos.kernel.models.admin import apply, snapshot
+
+    gw = _gateway()
+    snap = snapshot(gw)
+    if not snap.plan:
+        console.print("[green]nothing to do[/green]: the running set matches the files")
+        return
+    console.print(_plan_table(snap.plan, with_done=False))
+    pulls = [i for i in snap.plan if i.kind == "pull" and not i.blocked]
+    if pulls:
+        total = sum(i.size_gb or 0 for i in pulls)
+        console.print(
+            f"about to download {len(pulls)} model(s), about {total:g} GB; "
+            f"disk free {snap.specs.disk_free_gb} GB"
+        )
+        if not yes and not typer.confirm("Continue?", default=False):
+            raise typer.Exit(1)
+    last: dict[str, int] = {}
+
+    def progress(key: str, ev: Any) -> None:
+        total_b = ev.get("total") or 0
+        if total_b:
+            bucket = int((ev.get("completed") or 0) * 10 / total_b)
+            if bucket != last.get(key):
+                console.print(f"  {key}: {ev.get('status', '')} {bucket * 10}%")
+                last[key] = bucket
+
+    try:
+        with _system_conn() as conn:
+            items = apply(gw, conn, actor="cli", snap=snap, progress=progress)
+    except DatabaseUnavailable:
+        items = apply(gw, None, actor="cli", snap=snap, progress=progress)
+        console.print("[yellow]database down: applied without an audit row[/yellow]")
+    console.print(_plan_table(items, with_done=True))
+    console.print("pool reloaded here; the API and worker pick the change up within 30 s")
+
+
+key_app = typer.Typer(
+    help="Provider API keys: stored in .env, tested, never shown.", no_args_is_help=True
+)
+models_app.add_typer(key_app, name="key")
+
+
+@key_app.command("set")
+def key_set(
+    name: str = typer.Argument(..., help="environment variable, e.g. GROQ_API_KEY"),
+    from_stdin: bool = typer.Option(False, "--stdin", help="read the key from standard input"),
+    validate: bool = typer.Option(
+        True, "--validate/--no-validate", help="one-token test call before storing"
+    ),
+) -> None:
+    """Store a hosted provider's key in .env after a one-token test call. The value is read from a
+    hidden prompt (or --stdin), never echoed, never logged and never written to the audit log."""
+    import sys
+
+    from peopleos.kernel.errors import ConfigError, DatabaseUnavailable
+    from peopleos.kernel.models.admin import set_key
+
+    value = sys.stdin.readline().strip() if from_stdin else typer.prompt(f"{name}", hide_input=True)
+    gw = _gateway()
+    try:
+        try:
+            with _system_conn() as conn:
+                result = set_key(gw, conn, name, value, actor="cli", validate=validate)
+        except DatabaseUnavailable:
+            result = set_key(gw, None, name, value, actor="cli", validate=validate)
+    except ConfigError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(2) from None
+    if result.get("validated") is False:
+        console.print(f"[red]not stored:[/red] the test call failed: {result['detail']}")
+        raise typer.Exit(1)
+    console.print(
+        f"[green]{name} stored[/green] for {', '.join(result['providers'])}"
+        + (f" (test call ok: {result['detail']})" if result.get("validated") else "")
+        + "; the API and worker pick it up within 30 s"
+    )
+
+
+@key_app.command("status")
+def key_status_cmd() -> None:
+    """Which providers have a key present (names of variables only, never values)."""
+    from peopleos.kernel.models.gateway import provider_env
+    from peopleos.kernel.models.keys import key_status
+
+    gw = _gateway()
+    status = key_status(gw.config, provider_env(gw.settings))
+    t = Table(title="provider keys (.env)")
+    for col in ("provider", "variable(s)", "present"):
+        t.add_column(col)
+    for name, st in status.items():
+        if not st["needs_key"]:
+            t.add_row(name, "-", "[dim]no key needed[/dim]")
+            continue
+        t.add_row(
+            name,
+            ", ".join(st["env"]),
+            "[green]yes[/green] (" + ", ".join(st["present_vars"]) + ")"
+            if st["present"]
+            else "[red]missing[/red]",
+        )
+    console.print(t)
 
 
 def register(app: typer.Typer) -> None:

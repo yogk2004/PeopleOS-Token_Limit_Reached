@@ -20,7 +20,22 @@ from peopleos.kernel.errors import ConfigError
 from peopleos.settings import REPO_ROOT
 
 MODELS_PATH = REPO_ROOT / "config" / "models.yaml"
+LOCAL_MODELS_PATH = (
+    REPO_ROOT / "config" / "models.local.yaml"
+)  # gitignored; written by the Models page
 PROFILES_PATH = REPO_ROOT / "config" / "hardware_profiles.yaml"
+
+
+def deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """`over` on top of `base`: nested dicts merge key by key, anything else is replaced."""
+    out: dict[str, Any] = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
 
 ComplexityLabel = Literal["simple", "moderate", "complex"]
 Preference = Literal["lowest_cost", "balanced", "best_quality"]
@@ -229,6 +244,10 @@ class ModelsConfig(BaseModel):
     budgets: Budgets = Field(default_factory=Budgets)
     egress: EgressConfig = Field(default_factory=EgressConfig)
     calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)
+    local_overrides: dict[str, Any] = Field(
+        default_factory=dict, exclude=True
+    )  # what the local file added
+    local_path: str = Field("", exclude=True)
 
     @model_validator(mode="after")
     def _check_references(self) -> ModelsConfig:
@@ -241,12 +260,33 @@ class ModelsConfig(BaseModel):
         return self
 
     @classmethod
-    def load(cls, path: Path = MODELS_PATH) -> ModelsConfig:
+    def load(
+        cls, path: Path = MODELS_PATH, *, local_path: Path | None = None, use_local: bool = True
+    ) -> ModelsConfig:
+        """The catalogue, with `config/models.local.yaml` (admin changes made on this machine:
+        enabled flags, the routing preference, custom models) merged over it when present."""
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            return cls.model_validate(raw)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             raise ConfigError(f"{path.name}: {exc}") from exc
+        local = local_path if local_path is not None else LOCAL_MODELS_PATH
+        overrides: dict[str, Any] = {}
+        if use_local and local.exists():
+            try:
+                overrides = yaml.safe_load(local.read_text(encoding="utf-8")) or {}
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                raise ConfigError(f"{local.name}: {exc}") from exc
+            if not isinstance(overrides, dict):
+                raise ConfigError(f"{local.name}: expected a mapping at the top level")
+            raw = deep_merge(raw, overrides)
+        try:
+            cfg = cls.model_validate(raw)
+        except ValueError as exc:
+            where = f"{path.name} + {local.name}" if overrides else path.name
+            raise ConfigError(f"{where}: {exc}") from exc
+        cfg.local_overrides = overrides
+        cfg.local_path = str(local)
+        return cfg
 
     def model(self, key: str) -> ModelConfig:
         try:

@@ -58,3 +58,6 @@ Thumbs.db
 *.log
 logs/
 tmp/
+
+# ---- Per-machine model settings written by the Models page / `peopleos models apply` ----
+config/models.local.yaml

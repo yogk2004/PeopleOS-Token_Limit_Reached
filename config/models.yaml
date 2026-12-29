@@ -81,6 +81,7 @@ models:
     licence_source: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct (LICENSE file)"
     licence_verified_on: "2026-12-26"
     allowed_data_classes: [P0, P1, P2]
+    enabled: false                      # opt in on the Models page (or config/models.local.yaml); `peopleos models apply` then downloads it
   qwen2.5-14b-local:
     provider: ollama
     name: qwen2.5:14b
@@ -98,6 +99,7 @@ models:
     licence_source: "https://huggingface.co/Qwen/Qwen2.5-14B-Instruct (LICENSE file)"
     licence_verified_on: "2026-12-26"
     allowed_data_classes: [P0, P1, P2]
+    enabled: false                      # opt in on the Models page (or config/models.local.yaml); `peopleos models apply` then downloads it
 
   # ---- hosted, free tiers (demo-only; see providers.*.hosting) ----
   gpt-oss-20b-groq:

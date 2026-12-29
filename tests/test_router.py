@@ -42,6 +42,9 @@ SIMPLE = {"text": "what is my leave balance"}
 
 def _build(settings, envelope, *, capacity=LAPTOP, installed=("qwen2.5:1.5b",)):
     cfg = load_models_config().model_copy(deep=True)
+    for m in cfg.models.values():  # the bigger local models are opt-in; these tests are about RAM
+        if cfg.is_local(m):
+            m.enabled = True
     fakes = {
         name: FakeProvider(name, p, installed=list(installed) if name == "ollama" else None)
         for name, p in cfg.providers.items()

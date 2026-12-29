@@ -42,6 +42,7 @@ from peopleos.settings import Settings
 log = get_logger(__name__)
 DEFAULT_CLASSES: tuple[str, ...] = ("P0", "P1", "P2")
 REFRESH_CHECK_SECONDS = 30.0
+MIN_EVAL_N = 10  # an eval run with fewer answered examples does not count as a measurement
 MEASURED = "measured"
 ASSUMED = "assumed"
 
@@ -198,11 +199,13 @@ def size_prior(params_b: float | None) -> float | None:
 
 
 def load_measured_quality(conn: psycopg.Connection[Any]) -> dict[str, Quality]:
-    """Latest eval accuracy per model and task, averaged per model."""
+    """Latest eval accuracy per model and task, averaged per model. A run that answered fewer
+    than MIN_EVAL_N examples (rate limits, outages) is too thin to count as measured."""
     rows = conn.execute(
         """select distinct on (model_key, task) model_key, task, accuracy, ts
-             from eval_run where accuracy is not null
-            order by model_key, task, ts desc"""
+             from eval_run where accuracy is not null and n >= %s
+            order by model_key, task, ts desc""",
+        (MIN_EVAL_N,),
     ).fetchall()
     per_model: dict[str, list[tuple[str, float, Any]]] = {}
     for r in rows:
@@ -477,6 +480,11 @@ class Router:
             extra={"run_id": ""},
         )
         return self.capacity
+
+    @property
+    def pinned(self) -> bool:
+        """True when an injected capacity is in force (tests, dry runs): no live re-measuring."""
+        return self._pinned
 
     def maybe_refresh(self, conn: psycopg.Connection[Any]) -> bool:
         """Pick up a newer hardware check without a restart (at most one small query per 30 s)."""

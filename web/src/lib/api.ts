@@ -597,3 +597,39 @@ export interface PayloadDetail extends Omit<PayloadRow, "fields_sent" | "fields_
 export interface CostTotals { calls: number; errors: number; retries: number; escalations: number; escalation_cost_inr: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; credits_used_usd: number; compute_seconds: number }
 export interface CostByModel { provider: string; model: string; tier: string; hosting_region: string | null; calls: number; errors: number; escalations: number; tokens_in: number; tokens_out: number; cost_inr: number; list_cost_inr: number; avg_latency_ms: number }
 export interface CostSummary { since_days: number; totals: CostTotals; by_model: CostByModel[]; per_workflow: Array<Record<string, unknown>>; hosted_list_cost_today_inr: number; daily_hosted_budget_inr: number; price_table_version: string; escalations: EscalationStats }
+
+// ---- the Models page (/models): this machine, every model, keys (presence only), plan and apply
+export interface MachineSpecs {
+  ram_total_gb: number | null; ram_available_gb: number | null; vram_total_gb: number | null; vram_used_gb: number | null; gpu_name: string;
+  cpus: number | null; cpu_name: string; disk_free_gb: number | null; disk_total_gb: number | null; host_os: string; source: "measured" | "injected"; measured_at: string;
+  reserve_gb: number; room_gb: number | null; room_now_gb: number | null;
+}
+export interface PullState { key: string; name: string; size_gb: number | null; status: string; percent: number; done: boolean; error: string; started_at: string }
+export interface ModelRowBase {
+  key: string; name: string; provider: string; enabled: boolean; overridden: boolean; licence: string; licence_vetted: boolean; params_b: number | null;
+  capability: number; capability_source: "measured" | "assumed"; capability_detail: string; est_cost_inr: number | null; est_seconds: number | null;
+  measured_latency_ms: number | null; price_usd_per_mtok: { in: number; out: number }; price_confidence: string; allowed_data_classes: string[]; in_pool: boolean; left_out: string;
+}
+export interface LocalModelRow extends ModelRowBase {
+  status: "installed" | "downloadable" | "cannot_run"; reason: string; borderline: boolean; ram_needed_gb: number | null; download_gb: number | null;
+  tokens_per_s: number | null; speed_source: "measured" | "estimated" | ""; first_token_s: number | null; peak_ram_gb: number | null; measured_at: string; runnable: boolean; pull: PullState | null;
+}
+export interface HostedModelRow extends ModelRowBase {
+  region: string; location: string; free_tier: boolean; production_ok: boolean; key_env: string[]; key_present: boolean; needs_key: boolean; base_url_present: boolean; custom: boolean;
+}
+export interface PlanItem { kind: string; subject: string; detail: string; size_gb: number | null; blocked: string; done: string }
+export interface ChoiceRow {
+  task_class: string; tier: string; complexity: string; preference: string; capability_floor: number; gate: number; chosen: string | null; reason: string;
+  est_cost_inr_per_call: number | null; est_cost_inr_per_1000: number | null; order: string[]; left_out: Array<{ model: string; why: string }>;
+}
+export interface ModelSpend { calls: number; errors: number; escalations: number; cost_inr: number; list_cost_inr: number; escalation_rate: number | null }
+export interface ModelsAdmin {
+  machine: { specs: MachineSpecs; ollama: { ok: boolean; version?: string; detail?: string; base_url?: string }; installed: string[]; measured_at: string | null; measurement_id: number | null; measured_models: string[] };
+  local: LocalModelRow[]; hosted: HostedModelRow[];
+  routing: { preference: "lowest_cost" | "balanced" | "best_quality"; base_preference: string; max_escalations: number; capability_floor: Record<string, { simple: number; moderate: number; complex: number }> };
+  local_file: { path: string; present: boolean; overrides: Record<string, unknown> };
+  plan: PlanItem[]; pulls: PullState[]; choices: ChoiceRow[];
+  spend: { since_days: number; by_model: Record<string, ModelSpend>; totals: CostTotals }; escalations: EscalationStats;
+  price_table_version: string; fx_inr_per_usd: number; hardware_profile: string; mode: string; applied?: PlanItem[];
+}
+export const MODELS_ADMIN_ROLES = ["hr_head", "it_head", "compliance"];
